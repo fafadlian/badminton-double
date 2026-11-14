@@ -404,16 +404,24 @@ function planGames(players,history,count,opts={}){
   //   change a partnership or a game count, so evening out the sides costs nothing. A few uneven
   //   games are left over, because rule 1 makes the two weakest players partner sooner or later.
   //
-  //   'even' softens rule 1 to 200 and scores the sides all the way through the build, so every
-  //   game comes out close. The price is real and measured (see CLAUDE.md): 1-2 partnerships a
-  //   night never happen, game counts drift up to 2 apart, and the group stratifies - the
-  //   strongest players mostly face each other, so the Beginners may never play them.
+  //   'even' softens rule 1 to 200 and scores the sides all the way through the build, so no game
+  //   is badly uneven. The price is real and measured (see CLAUDE.md): a partnership or two a
+  //   night can still go unplayed, game counts drift up to 2 apart, and the group stratifies -
+  //   the strongest players face each other more than they otherwise would.
+  //
+  // Even mode ignores a one-level gap (the deadband below). Insisting on a dead-level game is what
+  // locked the plan up: with exactly two players at the top level, the only balanced games either
+  // of them can be in are the ones holding BOTH, on opposite sides, so they could never partner
+  // and were permanent opponents. One level of slack frees that without letting a real mismatch
+  // through. The weight rises from 8 to 18 to keep a three-level gap costing the same 72 as before,
+  // while a two-level gap lands at 18 - under the 24 it costs to replay two partnerships, so the
+  // planner now completes the rotation instead of repeating pairs. See CLAUDE.md for the numbers.
   //
   // With one level present there is nothing to even out and both modes plan the same games.
   const even=rule&&!!opts.even;
   const UNC=even?200:1000;
-  const balW=rule?(even?8:4):0;
-  const gap2=g=>(lvl[g.a[0]]+lvl[g.a[1]]-lvl[g.b[0]]-lvl[g.b[1]])**2;
+  const balW=rule?(even?18:4):0;
+  const gap2=g=>{const d=Math.abs(lvl[g.a[0]]+lvl[g.a[1]]-lvl[g.b[0]]-lvl[g.b[1]]);return even?Math.max(0,d-1)**2:d**2;};
   const F0={};active.forEach(id=>F0[id]=0);
   const faceTop=(g,F)=>{for(const [s,o] of [[g.a,g.b],[g.b,g.a]]){const t=s.filter(isTop).length;if(t)for(const x of o)if(!isTop(x)&&x in F)F[x]+=t;}};
   if(rule)history.forEach(g=>faceTop(g,F0));
@@ -450,7 +458,7 @@ function planGames(players,history,count,opts={}){
           let opp=0;for(const u of a)for(const v of b)opp+=(O[pk(u,v)]||0);
           let top=0;
           if(nudge)for(const [s,o] of [[a,b],[b,a]]){const t=s.filter(isTop).length;if(t)for(const x of o)if(!isTop(x))top+=((F[x]+t)**2-F[x]**2)*(isLow(x)?4:2);}
-          const bal=even?(lvl[a[0]]+lvl[a[1]]-lvl[b[0]]-lvl[b[1]])**2*balW:0;
+          const bal=even?Math.max(0,Math.abs(lvl[a[0]]+lvl[a[1]]-lvl[b[0]]-lvl[b[1]])-1)**2*balW:0;
           const cost=fair+sit+part+opp*0.6+top+bal+rng()*(nudge?3+(r%4)*10:3);
           if(cost<optC){optC=cost;opt={a,b};}
         }
@@ -1096,12 +1104,14 @@ function renderMode(){
 // ---------- matchups ----------
 // Two honest options, not a good one and a bad one. Say what each costs, because the cost
 // is what the group is choosing between. With one level present neither does anything.
+// Don't promise every game is dead level: the planner allows a one-level gap freely and a
+// two-level gap now and then, which is what lets the rotation finish.
 function renderMatch(){
   const r=R(),here=state.players.filter(p=>p.here),lv=here.map(p=>p.level||2);
   const mixed=here.length>0&&Math.max(...lv)>Math.min(...lv),even=r.pairing==='even';
   $('#match').innerHTML=`
-  <div class="setcol"><div><b>What comes first</b><p class="muted">${even?'Even games: the two sides of each game add up to about the same level.':'Mix everyone: every pair partners at least once, and everyone plays the same number of games.'}</p></div>${segHTML('pairing',[['mix','Mix everyone'],['even','Even games']],r.pairing,'What comes first',false,'pairing')}</div>
-  <p class="note">${!mixed?'Everyone here is at the same level, so this makes no difference tonight.':even?'Every game should be close. The price: one or two partnerships may never happen, game counts can end up 2 apart, and the strongest players mostly face each other, so the Beginners may not play them at all.':'A few games will be uneven: once the two weakest players partner, whoever they face is stronger. The planner keeps those to a minimum.'}</p>
+  <div class="setcol"><div><b>What comes first</b><p class="muted">${even?'Even games: the two sides of each game add up to about the same level, give or take one.':'Mix everyone: every pair partners at least once, and everyone plays the same number of games.'}</p></div>${segHTML('pairing',[['mix','Mix everyone'],['even','Even games']],r.pairing,'What comes first',false,'pairing')}</div>
+  <p class="note">${!mixed?'Everyone here is at the same level, so this makes no difference tonight.':even?'No game will be badly one-sided, and a couple may still be a level apart. The price: a partnership or two can go unplayed, game counts can end up 2 apart, and the strongest players face each other more than they would otherwise.':'A few games will be uneven: once the two weakest players partner, whoever they face is stronger. The planner keeps those to a minimum.'}</p>
   <p class="note">Changing this re-plans the games after the one on court.</p>`;
 }
 // ---------- about ----------
@@ -1126,7 +1136,7 @@ function renderAbout(){
     <p>Levels only decide who you play against. Games against the top level are shared out evenly, so the weakest player doesn't keep getting the strongest opponents, and the two sides of a game are matched so they add up to about the same level. If everyone is at the same level, this switches off. You can change a level at any time and the games after the one on court are re-planned.</p></section>
   <section><h2>Matchups</h2>
     <p><b>Mix everyone</b>, the default, keeps the full rotation: every pair partners at least once and everyone plays the same number of games. A few games end up uneven, because once the two weakest players partner, whoever they face is stronger. That one is unavoidable.</p>
-    <p><b>Even games</b> matches the two sides of every game instead. Games stay close, but one or two partnerships may never happen, game counts can end up 2 apart, and the strongest players mostly face each other — so the Beginners may not play them at all. Pick it if close games matter more to your group than everyone mixing.</p>
+    <p><b>Even games</b> matches the two sides of every game instead. No game is badly one-sided, though a couple a night can still be a level apart — the planner allows that much so the rotation still finishes. The costs: a partnership or two can go unplayed, game counts can end up 2 apart, and the strongest players face each other more than they would otherwise. Pick it if close games matter more to your group than everyone mixing.</p>
     <p>Both are in <a href="#setup">Setup</a>, and neither makes any difference if everyone is at the same level. Switching re-plans the games after the one on court, so you can change your mind a few games in.</p></section>
   <section><h2>Tonight's rules</h2><p>${rulesSentence()}</p></section>
   <section><h2>Reading the numbers</h2>

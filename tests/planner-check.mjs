@@ -85,12 +85,15 @@ function run(label, n, levels = {}, rounds = 1, games = null, even = false) {
   // uneven games are unavoidable, but a blowout like Advanced+Intermediate vs two Beginners
   // should be rare. polish() evens these out without touching partnerships.
   if (r.top > r.low && !even) check(r.lop <= Math.ceil(count / 10), `${label}: ${r.lop} lopsided games (sides three levels apart) in ${count}`);
-  // Even games is the point of the mode: never a game three levels apart, and from 7 players up
-  // never one even two apart. Below that the rotation pins the sides - with 5 players, 4 of whom
-  // play each game, the Advanced and the Beginner have to face each other whatever the planner does.
+  // Even games is the point of the mode: never a game three levels apart, and two levels apart
+  // only rarely. It used to promise no uneven game at all from 7 players up, and that is what
+  // locked the plan: with two players at the top level the only dead-level games are the ones
+  // holding both, so they could never partner. Even mode now spends a couple of uneven games to
+  // finish the rotation, so this is a budget rather than a ban - the same shape as mix's lopsided
+  // budget below it. What must not come back is the lopsided game.
   if (r.top > r.low && even) {
     check(r.lop === 0, `${label}: ${r.lop} lopsided games (sides three levels apart) in ${count}`);
-    check(n >= 7 ? r.uneven === 0 : r.uneven <= 2, `${label}: ${r.uneven} uneven games (sides two levels apart) in ${count}`);
+    check(r.uneven <= Math.max(2, Math.ceil(count / 10)), `${label}: ${r.uneven} uneven games (sides two levels apart) in ${count}`);
   }
   // Sharing out the top level is what 'even' trades away: matched sides mean the strongest players
   // face each other, so the Beginners may face them rarely or never. Only 'mix' promises this.

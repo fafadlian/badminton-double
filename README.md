@@ -65,12 +65,14 @@ Change a level at any time and the games after the one on court are re-planned. 
 
 | | Mix everyone (default) | Even games |
 |---|---|---|
-| Every pair partners at least once | Yes | Usually, but one or two pairs can miss out |
+| Every pair partners at least once | Yes | Usually, but a pair or two can miss out |
 | Games each | Within 1 of each other | Within 2 |
-| Sides matched by level | Mostly; a few uneven games are left | Every game, from 7 players up |
-| Games against the strongest shared out | Yes | No: the strong players mostly face each other, so a Beginner may not play them at all |
+| Sides matched by level | Mostly; a few uneven games are left | Close in every game; a couple a night can still be a level apart, never more |
+| Games against the strongest shared out | Yes | No: the strong players face each other more than they otherwise would |
 
-**Mix everyone** is the default because a night where the weakest and the strongest never meet isn't what most social groups turn up for. **Even games** is the right choice for a competitive group that wants every game close and doesn't mind the night splitting into a stronger and a weaker half.
+**Mix everyone** is the default because a night where the weakest and the strongest never meet isn't what most social groups turn up for. **Even games** is the right choice for a competitive group that wants close games and doesn't mind the night splitting into a stronger and a weaker half.
+
+Even games allows a one-level gap between the sides and a two-level gap now and then. That slack is deliberate. Insisting on a dead-level game backs the planner into a corner when only two players share the top level: the only balanced games either of them can be in are the ones holding **both**, on opposite sides, so they can never partner and are permanent opponents. The slack is what lets the rotation finish.
 
 Changing this re-plans the games after the one on court, so you can switch mid-session if the first few games feel wrong.
 
