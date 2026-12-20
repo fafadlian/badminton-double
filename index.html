@@ -117,6 +117,13 @@ button.chip{min-height:36px;padding:4px 14px}
 .donecard{padding:20px;border-radius:12px;background:var(--surface);border:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
 .donecard p{margin:0}
 
+/* two courts: switch between courts, each with its live score */
+.ctabs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ctab{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:48px;padding:6px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--muted)}
+.ctab b{font-family:var(--font-display);font-weight:700;font-size:1.1rem;text-transform:uppercase;letter-spacing:.04em}
+.ctab .num{font-family:var(--font-display);font-weight:700;font-size:1.3rem}
+.ctab[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+.ctab[aria-pressed="true"] b{color:var(--accent)}
 /* queue */
 .queue{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;border-top:1px solid var(--line)}
 .queue li{display:grid;grid-template-columns:3rem 1fr;gap:2px 8px;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -308,6 +315,10 @@ a.eyebrow:focus-visible{outline:3px solid var(--accent);outline-offset:2px;borde
       <h2 id="h-court">On court</h2>
       <div id="oncourt"></div>
     </section>
+    <section aria-labelledby="h-who" id="whosec" hidden>
+      <h2 id="h-who">Players</h2>
+      <div id="who" class="rosterwrap"></div>
+    </section>
     <section aria-labelledby="h-next" id="nextsec">
       <h2 id="h-next">Up next</h2>
       <div id="next"></div>
@@ -337,6 +348,10 @@ a.eyebrow:focus-visible{outline:3px solid var(--accent);outline-offset:2px;borde
     <section aria-labelledby="h-roster">
       <h2 id="h-roster">Players</h2>
       <div id="roster" class="rosterwrap"></div>
+    </section>
+    <section aria-labelledby="h-courts">
+      <h2 id="h-courts">Courts</h2>
+      <div id="courtsset" class="rosterwrap"></div>
     </section>
     <section aria-labelledby="h-match">
       <h2 id="h-match">Matchups</h2>
@@ -611,9 +626,13 @@ const KEY='thursday-doubles-v2';
 // a valid starting size (MIN_PLAYERS is 4) and needs 8 games for everyone to partner everyone.
 // A returning phone has its own roster in localStorage and never sees these again.
 const DEFAULT_NAMES=['Gibr','Prabs','Ans','Gnjr','Mega','Bahll'];
-const MAX_PLAYERS=10,MIN_PLAYERS=4;
+// One court takes 4 to 10 players. Two courts take 9 to 20: two games at once put 8 on court, and
+// with only 8 the same two foursomes would swap courts all night, so a ninth player is needed to mix.
+const MAX_ONE=10,MAX_TWO=20,MIN_TWO=9,MIN_PLAYERS=4,MAX_PLAYERS=MAX_TWO;
 const NAME_RE=/^[\p{L}\p{N}][\p{L}\p{N} .'\-]{0,11}$/u;
 let state,sel=null,swapMode=false,editing=false,editDraft=null,editErr='';
+// two courts: which court a line-up change is on, and which court the Play tab shows
+let swapCourt=0,viewCourt=0;
 // games needed for every pair to partner once: n players → n(n−1)/2 pairs, 2 pairs a game
 const gamesToPairAll=n=>Math.ceil(n*(n-1)/4);
 
@@ -621,7 +640,8 @@ const gamesToPairAll=n=>Math.ceil(n*(n-1)/4);
 // deuce: 'none' = first to target; 'cap' = from target−1 all win by 2, up to cap; 'nocap' = win by 2, no limit
 // limit: minutes per game (0 = off); timeUp: what a level score means when time runs out ('golden' = next point wins, 'draw')
 // pairing: what the planner puts first when levels differ - 'mix' = everyone partners everyone, 'even' = matched sides
-const DEFAULT_RULES={target:15,deuce:'cap',cap:20,limit:0,timeUp:'golden',sessionMin:120,warmup:0,rounds:1,pairing:'mix'};
+// courts: 1, or 2 for two games at once (Setup > Courts)
+const DEFAULT_RULES={target:15,deuce:'cap',cap:20,limit:0,timeUp:'golden',sessionMin:120,warmup:0,rounds:1,pairing:'mix',courts:1};
 const PRESETS=[
   {id:'club15',label:'Club 15',r:{target:15,deuce:'cap',cap:20,limit:0}},
   {id:'quick11',label:'Quick 11',r:{target:11,deuce:'cap',cap:15,limit:0}},
@@ -641,6 +661,7 @@ function sanitizeRules(x){
   if(int(o.warmup,0,120))r.warmup=o.warmup;
   if(int(o.rounds,1,4))r.rounds=o.rounds;
   if(['mix','even'].includes(o.pairing))r.pairing=o.pairing;
+  if([1,2].includes(o.courts))r.courts=o.courts;
   return r;
 }
 function R(){if(!state.rules)state.rules=sanitizeRules(null);return state.rules;}
@@ -656,12 +677,12 @@ function regularWin(a,b,r=R()){
   if(lo>=t-1&&hi-lo===2&&(r.deuce==='nocap'||hi<=r.cap))return true;
   return r.deuce==='cap'&&hi===r.cap&&lo===r.cap-1;
 }
-// per-game timer starts at the first point of the game
-const gameMsLeft=()=>R().limit&&state.cur.start?R().limit*60000-(Date.now()-state.cur.start):null;
-const timeIsUp=()=>{const l=gameMsLeft();return l!==null&&l<=0;};
-function validScore(a,b){
+// per-game timer starts at the first point of the game; cur is the game's score (state.cur, or a court on two courts)
+const gameMsLeft=(cur=state.cur)=>R().limit&&cur.start?R().limit*60000-(Date.now()-cur.start):null;
+const timeIsUp=(cur=state.cur)=>{const l=gameMsLeft(cur);return l!==null&&l<=0;};
+function validScore(a,b,cur=state.cur){
   if(regularWin(a,b))return true;
-  return timeIsUp()&&(a!==b||R().timeUp==='draw');
+  return timeIsUp(cur)&&(a!==b||R().timeUp==='draw');
 }
 function rulesLine(r=R()){
   let s=r.deuce==='none'?`First to ${r.target}`:`First to ${r.target} · deuce from ${r.target-1}–${r.target-1}${r.deuce==='cap'?`, max ${r.cap}`:', no max'}`;
@@ -683,22 +704,58 @@ function newSession(names,rules){
   const players=names.map(n=>typeof n==='string'?{id:n,here:true,offset:0,level:2}:{id:n.id,here:true,offset:0,level:n.level||2});
   const r=sanitizeRules(rules);
   const target=r.rounds*gamesToPairAll(players.length);
-  return {players,history:[],plan:planGames(players,[],target,planOpts(r)),cur:{sa:0,sb:0,log:[]},target,clockStart:null,rules:r};
+  const s={players,history:[],plan:[],cur:{sa:0,sb:0,log:[]},courts:[null,null],target,clockStart:null,rules:r};
+  if(r.courts===2&&players.length>=MIN_TWO)fillCourts(s);
+  else{r.courts=1;s.plan=planGames(players,[],target,planOpts(r));}
+  return s;
 }
+// ---------- two courts ----------
+// state.courts holds the game on each court with its score ({a,b,sa,sb,log,start,at}), or null when
+// the court is free. state.plan is only the games after those. Whenever a court frees up the plan is
+// redone from what has actually happened, and its first game goes on that court.
+const twoC=(st=state)=>!!st&&!!st.rules&&st.rules.courts===2;
+const maxPlayers=()=>twoC()?MAX_TWO:MAX_ONE;
+const nCourts=()=>twoC()?2:1;
+const onCourtIds=(st=state)=>new Set((st.courts||[]).filter(Boolean).flatMap(c=>[...c.a,...c.b]));
+// games still to play, the ones on court included
+const gamesLeft=()=>twoC()?Math.max(0,state.target-state.history.length):state.plan.length;
+function plan2(st=state){
+  const busy=st.courts.filter(Boolean).length,left=Math.max(0,st.target-st.history.length-busy);
+  const n=st.players.filter(p=>p.here&&!p.rest).length;
+  return planTwoCourts(st.players,st.history,st.courts,Math.min(left,twoCourtHorizon(n)),planOpts(st.rules));
+}
+// put the next planned game on each free court, then plan the rest
+function fillCourts(st=state,only){
+  if(!st.courts)st.courts=[null,null];
+  for(let i=0;i<2;i++){
+    if(st.courts[i]||(only!==undefined&&only!==i))continue;
+    const p=plan2(st);if(!p.length)continue;
+    st.courts[i]={a:p[0].a,b:p[0].b,sa:0,sb:0,log:[],at:Date.now()+i};
+  }
+  st.plan=plan2(st);
+}
+// keep each game on court once play has begun, unless someone in it has gone; refill the rest
+function replan2(st=state){
+  const here=new Set(st.players.filter(p=>p.here).map(p=>p.id)),begun=st.started||st.history.length;
+  st.courts=(st.courts||[null,null]).map(c=>c&&begun&&[...c.a,...c.b].every(id=>here.has(id))?c:null);
+  fillCourts(st);
+}
+// players free for the next game: here, not resting, not on a court
+const waiting=()=>{const on=onCourtIds();return state.players.filter(p=>p.here&&!p.rest&&!on.has(p.id)).map(p=>p.id);};
 function initial(){return newSession(DEFAULT_NAMES);}
 // point log for the game on court: one entry per point, with who won it when someone was credited
 function curLog(){if(!state.cur.log)state.cur.log=[];return state.cur.log;}
 function credits(log){const c={};(log||[]).forEach(e=>{if(e.by)c[e.by]=(c[e.by]||0)+1;});return c;}
-function addPoint(side,by){
-  const {sa,sb}=state.cur;
-  if(validScore(sa,sb)){toast(sa===sb?`Time's up at ${sa}–${sb}: a draw. Tap Finish to save it.`:`Game over at ${Math.max(sa,sb)}–${Math.min(sa,sb)}. Tap Finish to save it.`);return false;}
-  if(state.cur['s'+side]>=maxPts()){toast(`Scores stop at ${maxPts()}.`);return false;}
-  if(!state.cur.start)state.cur.start=Date.now();
-  state.cur['s'+side]++;curLog().push({s:side,by:by||null});return true;
+function addPoint(side,by,cur=state.cur){
+  const {sa,sb}=cur;
+  if(validScore(sa,sb,cur)){toast(sa===sb?`Time's up at ${sa}–${sb}: a draw. Tap Finish to save it.`:`Game over at ${Math.max(sa,sb)}–${Math.min(sa,sb)}. Tap Finish to save it.`);return false;}
+  if(cur['s'+side]>=maxPts()){toast(`Scores stop at ${maxPts()}.`);return false;}
+  if(!cur.start)cur.start=Date.now();
+  cur['s'+side]++;(cur.log=cur.log||[]).push({s:side,by:by||null});return true;
 }
-function removePoint(side){
-  const k='s'+side;if(state.cur[k]<=0)return;state.cur[k]--;
-  const L=curLog();for(let i=L.length-1;i>=0;i--)if(L[i].s===side){L.splice(i,1);break;}
+function removePoint(side,cur=state.cur){
+  const k='s'+side;if(cur[k]<=0)return;cur[k]--;
+  const L=cur.log=cur.log||[];for(let i=L.length-1;i>=0;i--)if(L[i].s===side){L.splice(i,1);break;}
 }
 
 // ---------- levels ----------
@@ -715,8 +772,10 @@ function levelNote(){
 // ---------- session planner: how long a game takes, and how many fit ----------
 function pace(){
   // seconds per point, learned from the gaps between finished games (minus the changeover)
+  // gaps are measured court by court: on two courts the finishes interleave
   const H=state.history.filter(g=>g.t);const xs=[];
-  for(let i=1;i<H.length;i++){const gap=(H[i].t-H[i-1].t)/1000,pts=H[i].sa+H[i].sb;if(gap>=120&&gap<=1800&&pts>0)xs.push((gap-CHANGEOVER_MIN*60)/pts);}
+  for(const c of [1,2]){const L=H.filter(g=>(g.court||1)===c);
+    for(let i=1;i<L.length;i++){const gap=(L[i].t-L[i-1].t)/1000,pts=L[i].sa+L[i].sb;if(gap>=120&&gap<=1800&&pts>0)xs.push((gap-CHANGEOVER_MIN*60)/pts);}}
   if(xs.length<3)return {spp:DEFAULT_SPP,n:0};
   xs.sort((a,b)=>a-b);return {spp:Math.min(60,Math.max(8,xs[Math.floor(xs.length/2)])),n:xs.length};
 }
@@ -749,6 +808,7 @@ const hereIds=()=>new Set(state.players.filter(p=>p.here).map(p=>p.id));
 function sitting(g){const on=new Set([...g.a,...g.b]);return state.players.filter(p=>p.here&&!on.has(p.id)).map(p=>p.id);}
 
 function replan(msg){
+  if(twoC()){replan2();save();render();if(msg)toast(msg);return;}
   const left=Math.max(0,state.target-state.history.length);
   const cur=state.plan[0];
   const here=hereIds();
@@ -789,15 +849,16 @@ function goTab(t){
   // tabs and sandboxed viewers refuse it quietly instead of logging a navigation error.
   try{if(location.hash!=='#'+t)history.pushState(null,'','#'+t);}catch(e){}
 }
-const modeLocked=()=>!!state.plan[0]&&(state.cur.sa+state.cur.sb)>0;
+const modeLocked=()=>twoC()?state.courts.some(c=>c&&(c.sa+c.sb)>0):!!state.plan[0]&&(state.cur.sa+state.cur.sb)>0;
 
 // ---------- render ----------
 function render(){
   const played=state.history.length,total=played+state.plan.length;
-  $('#meta').textContent=state.plan.length?`Game ${played+1} of ${total}`:`${played} games played`;
+  if(twoC()){const on=state.courts.filter(Boolean).length;$('#meta').textContent=`${played} of ${state.target} games played${on?` · ${on} on court`:''}`;}
+  else $('#meta').textContent=state.plan.length?`Game ${played+1} of ${total}`:`${played} games played`;
   $('#dateline').textContent=dayLabel();
-  const r=R();$('#ruleline').textContent=`1 court · first to ${r.target}${r.deuce==='cap'?` · deuce to ${r.cap}`:r.deuce==='nocap'?' · deuce, no cap':''}${r.limit?` · ${r.limit} min`:''}`;
-  renderMode();renderMatch();renderClock();renderArrivals();renderCourt();renderNext();renderStandings();renderChars();renderStats();renderPairs();renderRoster();renderResults();renderSession();renderBackup();renderAbout();renderShare();
+  const r=R();$('#ruleline').textContent=`${r.courts===2?'2 courts':'1 court'} · first to ${r.target}${r.deuce==='cap'?` · deuce to ${r.cap}`:r.deuce==='nocap'?' · deuce, no cap':''}${r.limit?` · ${r.limit} min`:''}`;
+  renderMode();renderCourtsSet();renderMatch();renderClock();renderArrivals();renderCourt();renderWho();renderNext();renderStandings();renderChars();renderStats();renderPairs();renderRoster();renderResults();renderSession();renderBackup();renderAbout();renderShare();
 }
 function renderClock(){
   const el=$('#clock');
@@ -806,7 +867,8 @@ function renderClock(){
   const el_=(Date.now()-state.clockStart)/60000,left=Math.round(r.sessionMin-el_),warm=Math.ceil(r.warmup-el_);
   if(left<=0){el.innerHTML='<span class="pill done">Time’s up</span>';return;}
   if(warm>0){el.innerHTML=`<span class="pill num">Warm-up · games start in <b>${warm} min</b></span>`;return;}
-  const g=state.plan.length,h=Math.floor(left/60),m=left%60,per=g?left/g:0,behind=g&&per<gameMinutes()-0.5;
+  // minutes each remaining game can have; two courts play two at once
+  const g=gamesLeft(),h=Math.floor(left/60),m=left%60,per=g?left*nCourts()/g:0,behind=g&&per<gameMinutes()-0.5;
   el.innerHTML=`<span class="pill num ${behind?'done':''}"><b>${h}:${String(m).padStart(2,'0')}</b> left${g?` · ${Math.floor(per)} min a game${behind?', behind':''}`:''}</span>`;
 }
 function renderArrivals(){
@@ -816,51 +878,79 @@ function renderArrivals(){
   $('#arrivals').hidden=!away.length;
 }
 function renderCourt(){
+  if(twoC()){renderCourts2();return;}
   const g=state.plan[0],el=$('#oncourt');
   if(!g){
     el.innerHTML=`<div class="donecard"><p><b>All ${state.history.length} planned games are done.</b> Add another if there's time left on the court.</p><button class="btn primary" data-act="more">Add one more game</button></div>`;
     return;
   }
-  const {sa,sb}=state.cur,n=state.history.length+1;
-  const sits=sitting(g);
-  el.innerHTML=`
+  el.innerHTML=courtCard(g,state.cur,null,state.history.length+1);
+  courtTimeUp=String(timeIsUp());
+}
+// The court, score and buttons for one game. ci is the court's index on two courts (its buttons carry
+// data-court so the actions know which court they score), or null on one court.
+function courtCard(g,cur,ci,n){
+  const two=ci!==null,dc=two?` data-court="${ci}"`:'',sw=swapMode&&(!two||swapCourt===ci),ck=two?'c'+ci:'x';
+  const {sa,sb}=cur,sits=two?waiting():sitting(g);
+  return `
   <div class="court" role="img" aria-label="${g.a.join(' and ')} versus ${g.b.join(' and ')}">
-    <div class="half a">${g.a.map(nmBtn).join('')}</div>
+    <div class="half a">${g.a.map(id=>nmBtn(id,cur,dc,sw)).join('')}</div>
     <div class="net"></div>
-    <div class="half b">${g.b.map(nmBtn).join('')}</div>
+    <div class="half b">${g.b.map(id=>nmBtn(id,cur,dc,sw)).join('')}</div>
   </div>
-  <div class="courtbar"><p class="note">${swapMode?(sel?`<b>${sel}</b> selected. Tap who they swap with.`:'Tap a name, then the person they swap with.'):'Tap a name to give their side the point and credit that player. Tap a score when nobody in particular earned it.'}</p>
-  <button class="btn ghost small" id="swapbtn" data-act="swapmode" aria-pressed="${swapMode}">${swapMode?'Done':'Change line-up'}</button></div>
-  ${R().limit?`<p class="gtimer" id="gtimer" aria-live="off">${gameTimerText()}</p>`:''}
+  <div class="courtbar"><p class="note">${sw?(sel?`<b>${sel}</b> selected. Tap who they swap with.`:'Tap a name, then the person they swap with.'):'Tap a name to give their side the point and credit that player. Tap a score when nobody in particular earned it.'}</p>
+  <button class="btn ghost small" id="swapbtn" data-act="swapmode"${dc} aria-pressed="${sw}">${sw?'Done':'Change line-up'}</button></div>
+  ${R().limit?`<p class="gtimer" id="gtimer" aria-live="off">${gameTimerText(cur)}</p>`:''}
   <div class="scores">
-    ${['a','b'].map(s=>{const v=state.cur['s'+s],o=state.cur[s==='a'?'sb':'sa'];return `<button class="score" id="score-${s}" data-act="inc" data-side="${s}" aria-label="Point to ${g[s].join(' and ')}, score ${v}"><span class="val ${v>o?'lead':''}">${v}</span><span class="who">${g[s].join(' &amp; ')}</span><span class="hint">+ point</span></button>`}).join('')}
+    ${['a','b'].map(s=>{const v=cur['s'+s],o=cur[s==='a'?'sb':'sa'];return `<button class="score" id="score-${s}" data-act="inc" data-side="${s}"${dc} aria-label="Point to ${g[s].join(' and ')}, score ${v}"><span class="val ${v>o?'lead':''}">${v}</span><span class="who">${g[s].join(' &amp; ')}</span><span class="hint">+ point</span></button>`}).join('')}
   </div>
   <div class="scoreacts">
-    <button class="btn ghost" id="undopt" data-act="undopt" ${sa||sb?'':'disabled'}>Undo last point</button>
-    <button class="btn ghost" id="clear" data-act="clear" ${sa||sb?'':'disabled'}>${clearArmed?'Tap again to reset':'Reset to 0–0'}</button>
+    <button class="btn ghost" id="undopt" data-act="undopt"${dc} ${sa||sb?'':'disabled'}>Undo last point</button>
+    <button class="btn ghost" id="clear" data-act="clear"${dc} ${sa||sb?'':'disabled'}>${clearArmed===ck?'Tap again to reset':'Reset to 0–0'}</button>
   </div>
-  ${sits.length?`<p class="sits">Sitting out: ${sits.map(s=>swapMode?`<button class="chip ${sel===s?'sel':''}" data-act="pick" data-id="${s}" aria-pressed="${sel===s}">${s}</button>`:`<span class="chip">${s}</span>`).join('')}</p>`:''}
-  <button class="btn primary full" id="finish" data-act="finish">Finish game ${n}${validScore(sa,sb)?(sa===sb?' · Draw':` · ${sa>sb?pair(g.a):pair(g.b)} win`):''}</button>`;
-  courtTimeUp=timeIsUp();
+  ${sits.length?`<p class="sits">${two?'Waiting':'Sitting out'}: ${sits.map(s=>sw?`<button class="chip ${sel===s?'sel':''}" data-act="pick" data-id="${s}"${dc} aria-pressed="${sel===s}">${s}</button>`:`<span class="chip">${s}</span>`).join('')}</p>`:''}
+  <button class="btn primary full" id="finish" data-act="finish"${dc}>Finish ${two?`Court ${ci+1} game`:`game ${n}`}${validScore(sa,sb,cur)?(sa===sb?' · Draw':` · ${sa>sb?pair(g.a):pair(g.b)} win`):''}</button>`;
 }
-let courtTimeUp=false;
-function gameTimerText(){
-  const r=R(),l=gameMsLeft();
+// Two courts: a switch between the courts with each one's live score, then the chosen court.
+function renderCourts2(){
+  const el=$('#oncourt'),C=state.courts;
+  const tabs=`<div class="ctabs" role="group" aria-label="Court">${[0,1].map(i=>{const c=C[i];return `<button class="ctab" id="ctab-${i}" data-act="viewcourt" data-court="${i}" aria-pressed="${viewCourt===i}"><b>Court ${i+1}</b><span class="num">${c?`${c.sa}–${c.sb}`:'Free'}</span></button>`;}).join('')}</div>`;
+  const c=C[viewCourt],busy=C.filter(Boolean).length;
+  let body;
+  if(c)body=courtCard(c,c,viewCourt);
+  else if(state.target-state.history.length-busy<=0)body=`<div class="donecard"><p><b>No more games planned.</b> ${busy?'The other court is still playing.':`All ${state.history.length} games are done.`} Add another if there's time left on the court.</p><button class="btn primary" data-act="more">Add one more game</button></div>`;
+  else{const w=waiting().length;body=`<div class="donecard"><p><b>Court ${viewCourt+1} is free.</b> The next game needs 4 players who aren't on the other court, and ${w===0?'nobody is':w===1?'only 1 is':`only ${w} are`} free. It starts when the other court finishes or someone stops skipping.</p></div>`;}
+  el.innerHTML=tabs+body;
+  courtTimeUp=C.map(c=>c?timeIsUp(c):false).join();
+}
+// Two courts: everyone here, where they are, and a tap to skip their next game.
+function renderWho(){
+  const sec=$('#whosec');if(!sec)return;
+  sec.hidden=!twoC();if(!twoC())return;
+  const on={};state.courts.forEach((c,i)=>{if(c)[...c.a,...c.b].forEach(id=>on[id]=i+1);});
+  $('#who').innerHTML=`<p class="muted">Tap a name to skip their next game, and again to bring them back.</p>
+  <div class="roster">${state.players.filter(p=>p.here).map(p=>`<button class="tog ${p.rest?'':'on'}" data-act="rest" data-id="${p.id}" aria-pressed="${!!p.rest}"><b>${p.id}</b><span class="st">${on[p.id]?`Court ${on[p.id]}${p.rest?', then skip':''}`:p.rest?'Skipping':'Waiting'}</span></button>`).join('')}</div>`;
+}
+let courtTimeUp='false';
+function gameTimerText(cur=state.cur){
+  const r=R(),l=gameMsLeft(cur);
   if(l===null)return `<b>${r.limit}:00</b> game timer starts at the first point`;
-  if(l<=0){const {sa,sb}=state.cur;return `<b>Time's up.</b> ${sa!==sb?'The side ahead wins.':r.timeUp==='draw'?'Tied, so it is a draw.':'Tied, so it goes to golden point: next point wins.'}`;}
+  if(l<=0){const {sa,sb}=cur;return `<b>Time's up.</b> ${sa!==sb?'The side ahead wins.':r.timeUp==='draw'?'Tied, so it is a draw.':'Tied, so it goes to golden point: next point wins.'}`;}
   const s=Math.ceil(l/1000);return `<b>${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}</b> left in this game`;
 }
-function nmBtn(id){
-  if(swapMode)return `<button class="nm ${sel===id?'sel':''}" data-act="pick" data-id="${id}" aria-pressed="${sel===id}">${id}</button>`;
-  const c=credits(state.cur.log)[id]||0;
-  return `<button class="nm" data-act="credit" data-id="${id}" aria-label="Point won by ${id}${c?`, ${c} so far`:''}">${id}${c?`<span class="cr">${c}</span>`:''}</button>`;
+function nmBtn(id,cur=state.cur,dc='',sw=swapMode){
+  if(sw)return `<button class="nm ${sel===id?'sel':''}" data-act="pick" data-id="${id}"${dc} aria-pressed="${sel===id}">${id}</button>`;
+  const c=credits(cur.log)[id]||0;
+  return `<button class="nm" data-act="credit" data-id="${id}"${dc} aria-label="Point won by ${id}${c?`, ${c} so far`:''}">${id}${c?`<span class="cr">${c}</span>`:''}</button>`;
 }
 function renderNext(){
-  const rest=state.plan.slice(1),base=state.history.length+2;
+  // two courts show only the next few: the order changes as the courts finish at different times
+  const two=twoC(),all=two?state.plan:state.plan.slice(1),rest=two?all.slice(0,6):all,base=state.history.length+(two?state.courts.filter(Boolean).length+1:2);
   $('#nextsec').hidden=!rest.length;
   $('#next').innerHTML=`<ol class="queue">${rest.map((g,i)=>`<li><span class="gno">G${base+i}</span>
     <span class="match"><b>${pair(g.a)}</b><span class="v">v</span><b>${pair(g.b)}</b></span>
-    <span class="sit">${sitting(g).length?'Sits: '+sitting(g).join(', '):'Everyone plays'}</span></li>`).join('')}</ol>`;
+    <span class="sit">${two?(i===0?'On the next free court':''):sitting(g).length?'Sits: '+sitting(g).join(', '):'Everyone plays'}</span></li>`).join('')}</ol>
+    ${two?`<p class="note">${all.length>rest.length?`And ${gamesLeft()-state.courts.filter(Boolean).length-rest.length} more after these. `:''}This order can change: each time a court finishes, its next game is picked from whoever is free.</p>`:''}`;
 }
 function renderStandings(){
   const rows={};
@@ -1048,7 +1138,7 @@ function renderStats(){
 }
 function renderPairs(){
   const st=buildStats(state.players,state.history);
-  const planned=buildStats(state.players,state.plan).P;
+  const planned=buildStats(state.players,twoC()?[...state.plan,...state.courts.filter(Boolean)]:state.plan).P;
   const show=state.players.filter(p=>p.here||st.gp[p.id]).map(p=>p.id);
   const here=hereIds();
   let html='<div class="tablebox"><table class="pairs" aria-label="How many times each pair has partnered"><thead><tr><th></th>';
@@ -1075,12 +1165,14 @@ function renderPairs(){
     if(st.P[k])done++;else if(planned[k])soon++;else missing.push(`${ids[i]} &amp; ${ids[j]}`);
   }
   let summary=`<p class="muted num">${done} of ${total} pairs have partnered${soon?`, ${soon} more coming up`:''}.</p>`;
-  if(missing.length){
+  if(missing.length&&twoC()){
+    summary+=`<p class="muted">The next ${state.plan.length} games are planned. Pairs not in them yet are marked with a dashed ring.</p>`;
+  }else if(missing.length){
     const need=state.target+Math.ceil(missing.length/2);
     summary+=`<div class="callout"><p>${missing.length} pair${missing.length>1?'s':''} won't partner in the ${state.target} games planned: ${missing.join(', ')}.</p>
       <button class="btn ghost" data-act="settarget" data-n="${need}">Plan ${need} games</button></div>`;
   }else if(total){summary+='<p class="muted">Everyone partners everyone in this plan.</p>';}
-  $('#pairs').innerHTML=summary+html+`<div class="legend"><span><span class="dot full"></span>Played together</span><span><span class="dot ring"></span>Coming up</span><span><span class="dot miss"></span>Not in the plan</span></div>`;
+  $('#pairs').innerHTML=summary+html+`<div class="legend"><span><span class="dot full"></span>Played together</span><span><span class="dot ring"></span>Coming up</span><span><span class="dot miss"></span>${twoC()?'Not planned yet':'Not in the plan'}</span></div>`;
 }
 function renderRoster(){
   const el=$('#roster');
@@ -1102,10 +1194,10 @@ function renderRoster(){
       <input id="pn-${i}" data-i="${i}" class="pin" value="${r.name.replace(/"/g,'')}" maxlength="12" autocomplete="off" aria-label="Player ${i+1} name" ${r.rm?'disabled':''}>
       ${played[r.orig]?'<span class="rnote">Played tonight</span>':`<button type="button" class="btn ghost small" data-act="rm" data-i="${i}">${r.rm?'Keep':'Remove'}</button>`}
     </div>`).join('')}
-    ${kept<MAX_PLAYERS?`<div class="rrow"><input id="pn-new" class="pin" placeholder="Add a player" maxlength="12" autocomplete="off" aria-label="New player name"></div>`:''}
+    ${kept<maxPlayers()?`<div class="rrow"><input id="pn-new" class="pin" placeholder="Add a player" maxlength="12" autocomplete="off" aria-label="New player name"></div>`:''}
     ${editErr?`<p class="rerr" role="alert">${editErr}</p>`:''}
     <div class="ractions"><button type="button" class="btn primary" id="saveroster" data-act="saveroster">Save players</button><button type="button" class="btn ghost" data-act="canceledit">Cancel</button></div>
-    <p class="note">Up to ${MAX_PLAYERS} players, 12 characters each. Someone who has played this session can be renamed but not removed; mark them Not here instead.</p>
+    <p class="note">Up to ${maxPlayers()} players${twoC()?'':' on one court (two courts take up to 20)'}, 12 characters each. Someone who has played this session can be renamed but not removed; mark them Not here instead.</p>
   </form>`;
 }
 function renamePlayers(map){
@@ -1117,6 +1209,7 @@ function renamePlayers(map){
     state.history.forEach(g=>{g.a=g.a.map(f);g.b=g.b.map(f);if(g.cr){const c={};for(const k in g.cr)c[f(k)]=g.cr[k];g.cr=c;}});
     state.plan.forEach(g=>{g.a=g.a.map(f);g.b=g.b.map(f);});
     curLog().forEach(e=>{if(e.by)e.by=f(e.by);});
+    (state.courts||[]).forEach(c=>{if(!c)return;c.a=c.a.map(f);c.b=c.b.map(f);(c.log||[]).forEach(e=>{if(e.by)e.by=f(e.by);});});
     if(statPlayer)statPlayer=f(statPlayer);
   }
 }
@@ -1130,7 +1223,8 @@ function saveRoster(){
   else if(bad)editErr=`“${bad.replace(/[<>&"]/g,'')}” can only use letters, numbers, spaces, hyphens, dots and apostrophes.`;
   else if(new Set(lower).size!==lower.length)editErr='Two players have the same name. Make each one different.';
   else if(names.length<MIN_PLAYERS)editErr=`Doubles needs at least ${MIN_PLAYERS} players.`;
-  else if(names.length>MAX_PLAYERS)editErr=`Up to ${MAX_PLAYERS} players on one court.`;
+  else if(names.length>maxPlayers())editErr=twoC()?`Up to ${MAX_TWO} players on two courts.`:`Up to ${MAX_ONE} players on one court. Two courts take up to ${MAX_TWO}: switch in Courts below first.`;
+  else if(twoC()&&names.length<MIN_TWO)editErr=`Two courts need at least ${MIN_TWO} players. Switch to one court in Courts below first.`;
   else editErr='';
   if(editErr){renderRoster();return;}
   const removed=editDraft.filter(r=>r.rm).map(r=>r.orig);
@@ -1153,7 +1247,7 @@ function renderResults(){
   if(!h.length){$('#gamelist').innerHTML='<p class="muted">Finished games show up here.</p>';return;}
   $('#gamelist').innerHTML=`<ol class="results">${h.map((g,i)=>({g,i})).reverse().map(({g,i})=>{
     const aw=g.sa>g.sb,dr=g.sa===g.sb;
-    return `<li><span class="gno">G${i+1}</span><span class="line"><span class="${dr?'':aw?'w':'l'}">${pair(g.a)}</span><span class="sc">${g.sa}–${g.sb}</span><span class="${dr?'':aw?'l':'w'}">${pair(g.b)}</span>${dr||g.timed?`<span class="ts"> · ${dr?'draw':'on time'}</span>`:''}</span>${i===h.length-1?'<button class="btn ghost" data-act="undo">Undo game</button>':''}</li>`}).join('')}</ol>`;
+    return `<li><span class="gno">G${i+1}</span><span class="line"><span class="${dr?'':aw?'w':'l'}">${pair(g.a)}</span><span class="sc">${g.sa}–${g.sb}</span><span class="${dr?'':aw?'l':'w'}">${pair(g.b)}</span>${dr||g.timed?`<span class="ts"> · ${dr?'draw':'on time'}</span>`:''}${g.court?`<span class="ts"> · Court ${g.court}</span>`:''}</span>${i===h.length-1?'<button class="btn ghost" data-act="undo">Undo game</button>':''}</li>`}).join('')}</ol>`;
 }
 const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 const stepHTML=(k,val,decDis,incDis,lab)=>`<div class="stepper"><button class="step" id="${k}-dec" data-act="rule" data-k="${k}" data-d="-1" aria-label="Lower ${lab}" ${decDis?'disabled':''}>−</button><output class="num">${val}</output><button class="step" id="${k}-inc" data-act="rule" data-k="${k}" data-d="1" aria-label="Raise ${lab}" ${incDis?'disabled':''}>+</button></div>`;
@@ -1171,6 +1265,15 @@ function renderMode(){
   ${r.limit?`<div class="setcol"><div><b>Tied when time runs out</b><p class="muted">Golden point: the next point wins.</p></div>${segHTML('timeUp',[['golden','Golden point'],['draw','Draw']],r.timeUp,'Tied when time runs out',lk)}</div>`:''}
   <p class="note">Changes apply from the next game. Finished games keep their scores.</p>`;
 }
+// ---------- courts ----------
+function renderCourtsSet(){
+  const el=$('#courtsset');if(!el)return;
+  const r=R(),n=state.players.filter(p=>p.here).length,lk=modeLocked();
+  el.innerHTML=`
+  ${segHTML('courts',[['1','1 court'],['2','2 courts']],String(r.courts),'Courts',lk,'courts')}
+  <p class="note">${r.courts===2?`Two games at once, for ${MIN_TWO} to ${MAX_TWO} players. Each time a court finishes, its next game is picked from the players who aren't on the other court, so whoever has waited longest goes on.`:`One game at a time, for up to ${MAX_ONE} players. Two courts take ${MIN_TWO} to ${MAX_TWO}${n<MIN_TWO?`, and need at least ${MIN_TWO} players here`:''}.`}${lk?' The games on court have started, so finish or reset them to change this.':''}</p>`;
+}
+const minTarget=()=>state.history.length+(twoC()?state.courts.filter(Boolean).length:0);
 // ---------- matchups ----------
 // Two honest options, not a good one and a bad one. Say what each costs, because the cost
 // is what the group is choosing between. With one level present neither does anything.
@@ -1244,11 +1347,12 @@ function renderShare(){
 }
 let resetArmed=false,resetT;
 function renderSession(){
-  const r=R(),min=Math.max(1,state.history.length),nHere=state.players.filter(p=>p.here).length,G1=gamesToPairAll(nHere);
+  const r=R(),min=Math.max(1,minTarget()),nHere=state.players.filter(p=>p.here).length,G1=gamesToPairAll(nHere);
   const pc=pace(),ppg=pointsPerGame(),gm=gameMinutes(),fullMin=ppg*pc.spp/60,capped=!!r.limit&&fullMin>r.limit;
   const elapsed=state.clockStart?(Date.now()-state.clockStart)/60000:0;
   const avail=Math.max(0,r.sessionMin-Math.max(elapsed,r.warmup));
-  const left=state.plan.length,fits=Math.floor(avail/gm),running=!!state.clockStart;
+  // two courts play two games at once
+  const k=nCourts(),left=gamesLeft(),fits=Math.floor(avail/gm)*k,running=!!state.clockStart;
   let status='',fixes=[];
   if(left&&fits>=left){
     const spare=avail-left*gm;
@@ -1256,7 +1360,7 @@ function renderSession(){
     if(fits>left)fixes.push(`<button class="btn ghost small" data-act="settarget" data-n="${state.history.length+fits}">Fill the time: ${state.history.length+fits} games</button>`);
   }else if(left){
     status=`<span class="status short">Too long</span> About ${left-fits} game${left-fits>1?'s':''} more than the time allows.`;
-    const per=avail/left-CHANGEOVER_MIN,ratio=ppg/r.target,t=Math.floor(per*60/pc.spp/ratio);
+    const per=avail*k/left-CHANGEOVER_MIN,ratio=ppg/r.target,t=Math.floor(per*60/pc.spp/ratio);
     const lk=modeLocked()?'disabled':'';
     if(t>=5&&t<r.target)fixes.push(`<button class="btn ghost small" data-act="suggest" data-k="target" data-v="${t}" ${lk}>Play to ${t}</button>`);
     const L=Math.floor(per);
@@ -1266,7 +1370,7 @@ function renderSession(){
   $('#session').innerHTML=`
   <div class="planbox">
     <div class="planrow"><span class="tl">Each game</span><span><b class="num">about ${Math.round(gm)} min</b><span class="muted"> · ${capped?`${r.limit}-min limit (a full game to ${r.target} takes about ${Math.round(fullMin)} min)`:`${Math.round(ppg)} points at ${Math.round(pc.spp)} s a point${pc.n?`, your pace over ${pc.n} games`:''}`}, plus ${CHANGEOVER_MIN} min to swap</span></span></div>
-    <div class="planrow"><span class="tl">Time</span><span><b class="num">${fmtDur(avail)}</b><span class="muted"> of games${running?' left':''} fits about ${fits}</span></span></div>
+    <div class="planrow"><span class="tl">Time</span><span><b class="num">${fmtDur(avail)}</b><span class="muted"> of games${running?' left':''} fits about ${fits}${k===2?' on two courts':''}</span></span></div>
     <div class="planrow"><span class="tl">Planned</span><span><b class="num">${left} game${left===1?'':'s'}${running||state.history.length?' left':''}</b><span class="muted"> · ${nHere} players need ${G1} for everyone to partner everyone once</span></span></div>
     ${status?`<p class="planstatus">${status}</p>`:''}
     ${fixes.length?`<div class="ractions">${fixes.join('')}</div>`:''}
@@ -1276,7 +1380,7 @@ function renderSession(){
   <div class="setrow"><div><b>Rounds</b><p class="muted">How many times everyone partners everyone.</p></div>${stepHTML('rounds',r.rounds,r.rounds<=1,r.rounds>=4,'rounds')}</div>
   <div class="setrow"><div><b>Total games</b><p class="muted">Set it yourself, or use the buttons above.</p></div>
     <div class="stepper"><button class="step" id="tdec" data-act="tdec" aria-label="One game fewer" ${state.target<=min?'disabled':''}>−</button><output class="num">${state.target}</output><button class="step" id="tinc" data-act="tinc" aria-label="One game more">+</button></div></div>
-  ${!state.started&&!state.history.length?`<div class="startcard"><p><b>Ready?</b> ${nHere} players, ${state.target} games. ${rulesSentence()}</p><button class="btn primary full" id="startplay" data-act="startplay">Start playing</button></div>`:''}
+  ${!state.started&&!state.history.length?`<div class="startcard"><p><b>Ready?</b> ${nHere} players, ${state.target} games${k===2?' on two courts':''}. ${rulesSentence()}</p><button class="btn primary full" id="startplay" data-act="startplay">Start playing</button></div>`:''}
     <div class="setrow"><p class="muted">Clear all scores and start a new session. Players and game mode are kept.</p><button class="btn danger" id="reset" data-act="reset">${resetArmed?'Tap again to clear':'Reset session'}</button></div>`;
 }
 let importing=false,importErr='',exportText='',exportNote='',pendingImport=null;
@@ -1301,13 +1405,17 @@ function applySession(d){
     if(Number.isInteger(g.to)&&g.to>=3&&g.to<=50)o.to=g.to;
     if(g.dz===false)o.dz=false;
     if(g.timed===true)o.timed=true;
+    if(g.court===1||g.court===2)o.court=g.court;
     if(g.cr&&typeof g.cr==='object'){const c={};for(const k in g.cr)if(ids.includes(k)&&Number.isInteger(g.cr[k])&&g.cr[k]>0)c[k]=g.cr[k];if(Object.keys(c).length)o.cr=c;}return o;});
   if(players.filter(p=>p.here).length<MIN_PLAYERS)players.forEach(p=>p.here=true);
   const target=Math.max(history.length,Number.isInteger(d.target)?Math.min(d.target,60):history.length);
   const firstT=history.find(g=>g.t>0);
   const date=typeof d.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d.date)?d.date:firstT?ymd(new Date(firstT.t)):undefined;
-  state={players,history,plan:[],cur:{sa:0,sb:0,log:[]},target,clockStart:null,rules:sanitizeRules(d.rules||(state&&state.rules)),date,started:history.length>0};
-  state.plan=planGames(players,history,target-history.length,planOpts());
+  state={players,history,plan:[],cur:{sa:0,sb:0,log:[]},courts:[null,null],target,clockStart:null,rules:sanitizeRules(d.rules||(state&&state.rules)),date,started:history.length>0};
+  // two courts need at least nine players; a saved session with fewer comes back on one court
+  if(!twoC()&&players.length>MAX_ONE)state.rules.courts=2;
+  if(twoC()&&players.filter(p=>p.here).length<MIN_TWO)state.rules.courts=1;
+  if(twoC())fillCourts();else state.plan=planGames(players,history,target-history.length,planOpts());
   sel=null;swapMode=false;statPlayer=null;editing=false;
 }
 // ---------- export and import ----------
@@ -1353,24 +1461,38 @@ function loadPending(){
 }
 
 // ---------- actions ----------
+// The game a court button acts on: the court named by its data-court on two courts, or the game on
+// court. key tells the two-tap reset which court is armed.
+function actOn(b){
+  if(twoC()){const i=+b.dataset.court,c=state.courts[i];return c?{g:c,cur:c,i,key:'c'+i}:null;}
+  return state.plan[0]?{g:state.plan[0],cur:state.cur,i:null,key:'x'}:null;
+}
+// the first point of a game locks the game mode and courts, and its last undone point unlocks them
+function scoreChanged(cur){save();renderCourt();if(cur.sa+cur.sb<=1){renderMode();renderCourtsSet();}}
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-act]');if(!b||b.disabled)return;
   const act=b.dataset.act;
-  if(act==='inc'){if(addPoint(b.dataset.side,null)){save();renderCourt();if(state.cur.sa+state.cur.sb===1)renderMode();}return;}
-  if(act==='dec'){removePoint(b.dataset.side);save();renderCourt();return;}
+  if(act==='inc'){const t=actOn(b);if(t&&addPoint(b.dataset.side,null,t.cur))scoreChanged(t.cur);return;}
+  if(act==='dec'){const t=actOn(b);if(!t)return;removePoint(b.dataset.side,t.cur);scoreChanged(t.cur);return;}
   if(act==='credit'){
-    const id=b.dataset.id,g=state.plan[0];if(!g)return;
-    if(addPoint(g.a.includes(id)?'a':'b',id)){save();renderCourt();if(state.cur.sa+state.cur.sb===1)renderMode();}return;
+    const id=b.dataset.id,t=actOn(b);if(!t)return;
+    if(addPoint(t.g.a.includes(id)?'a':'b',id,t.cur))scoreChanged(t.cur);return;
   }
-  if(act==='swapmode'){swapMode=!swapMode;sel=null;renderCourt();return;}
+  if(act==='viewcourt'){viewCourt=+b.dataset.court===1?1:0;swapMode=false;sel=null;clearArmed=false;renderCourt();return;}
+  if(act==='swapmode'){swapMode=!swapMode;swapCourt=+b.dataset.court===1?1:0;sel=null;renderCourt();return;}
   if(act==='pick'){
-    const id=b.dataset.id,g=state.plan[0];
-    if(!g)return;
+    const id=b.dataset.id,t=actOn(b);
+    if(!t)return;
     if(!sel||sel===id){sel=sel===id?null:id;renderCourt();return;}
     const x=sel;sel=null;
     const swap=t=>t.map(p=>p===x?id:p===id?x:p);
+    if(twoC()){
+      const c=t.cur;c.a=swap(c.a);c.b=swap(c.b);(c.log||[]).forEach(e=>{if(e.by&&!c[e.s].includes(e.by))e.by=null;});
+      state.plan=plan2();save();render();toast(`Swapped ${x} and ${id}. Later games re-planned.`);return;
+    }
+    const g=t.g;
     state.plan[0]={a:swap(g.a),b:swap(g.b)};
-    const t=state.plan[0];curLog().forEach(e=>{if(e.by&&!t[e.s].includes(e.by))e.by=null;});
+    const pg=state.plan[0];curLog().forEach(e=>{if(e.by&&!pg[e.s].includes(e.by))e.by=null;});
     replan(`Swapped ${x} and ${id}. Later games re-planned.`);
     return;
   }
@@ -1401,13 +1523,16 @@ document.addEventListener('click',e=>{
   if(act==='sort'){const key=b.dataset.k,def=(key==='id'||key==='pag')?1:-1;statSort=statSort.k===key?{k:key,d:-statSort.d}:{k:key,d:def};renderStats();return;}
   if(act==='statp'){statPlayer=b.dataset.id;renderStats();return;}
   if(act==='clear'){
-    if(!clearArmed){clearArmed=true;renderCourt();clearTimeout(clearT);clearT=setTimeout(()=>{clearArmed=false;renderCourt();},3000);return;}
-    clearArmed=false;clearTimeout(clearT);state.cur={sa:0,sb:0,log:[]};save();renderCourt();renderMode();toast('Score reset to 0–0.');return;
+    const t=actOn(b);if(!t)return;
+    if(clearArmed!==t.key){clearArmed=t.key;renderCourt();clearTimeout(clearT);clearT=setTimeout(()=>{clearArmed=false;renderCourt();},3000);return;}
+    clearArmed=false;clearTimeout(clearT);
+    if(twoC()){Object.assign(t.cur,{sa:0,sb:0,log:[]});delete t.cur.start;}else state.cur={sa:0,sb:0,log:[]};
+    scoreChanged(t.cur);toast('Score reset to 0–0.');return;
   }
   if(act==='undopt'){
-    const L=curLog();if(!L.length)return;
-    const e=L.pop();state.cur['s'+e.s]=Math.max(0,state.cur['s'+e.s]-1);save();renderCourt();
-    if(!(state.cur.sa+state.cur.sb))renderMode();
+    const t=actOn(b);if(!t)return;
+    const cur=t.cur,L=cur.log=cur.log||[];if(!L.length)return;
+    const e=L.pop();cur['s'+e.s]=Math.max(0,cur['s'+e.s]-1);scoreChanged(cur);
     toast(`Last point undone${e.by?` (${e.by})`:''}.`);return;
   }
   if(act==='startplay'){state.started=true;stampDate();save();render();goTab('play');return;}
@@ -1420,24 +1545,63 @@ document.addEventListener('click',e=>{
   }
   if(act==='finish'){
     sel=null;
-    const g=state.plan[0],{sa,sb}=state.cur;
-    if(!validScore(sa,sb)){toast(`Not a final score yet. ${rulesSentence()}`);return;}
-    const cr=credits(state.cur.log),r=R(),timed=!regularWin(sa,sb);
-    state.history.push(Object.assign({a:g.a,b:g.b,sa,sb,t:Date.now(),to:r.target},r.deuce==='none'?{dz:false}:{},timed?{timed:true}:{},Object.keys(cr).length?{cr}:{}));
+    const t=actOn(b);if(!t)return;
+    const g=t.g,cur=t.cur,{sa,sb}=cur;
+    if(!validScore(sa,sb,cur)){toast(`Not a final score yet. ${rulesSentence()}`);return;}
+    const cr=credits(cur.log),r=R(),timed=!regularWin(sa,sb);
+    state.history.push(Object.assign({a:g.a,b:g.b,sa,sb,t:Date.now(),to:r.target},r.deuce==='none'?{dz:false}:{},timed?{timed:true}:{},Object.keys(cr).length?{cr}:{},t.i!==null?{court:t.i+1}:{}));
     swapMode=false;
-    state.plan.shift();state.cur={sa:0,sb:0,log:[]};save();render();
-    state.started=true;stampDate();save();
-    toast(sa===sb?`Game ${state.history.length} saved. A draw at ${sa}–${sb}.`:`Game ${state.history.length} saved. ${sa>sb?g.a.join(' & '):g.b.join(' & ')} win ${Math.max(sa,sb)}–${Math.min(sa,sb)}${timed?' on time':''}.`,{label:'Undo',act:'undo'});
+    // two courts: the next game goes straight onto the court that just finished
+    if(twoC()){state.courts[t.i]=null;fillCourts();}
+    else{state.plan.shift();state.cur={sa:0,sb:0,log:[]};}
+    state.started=true;stampDate();save();render();
+    const nx=twoC()&&state.courts[t.i],next=nx?` Next on Court ${t.i+1}: ${nx.a.join(' & ')} v ${nx.b.join(' & ')}.`:'';
+    toast((sa===sb?`Game ${state.history.length} saved. A draw at ${sa}–${sb}.`:`Game ${state.history.length} saved. ${sa>sb?g.a.join(' & '):g.b.join(' & ')} win ${Math.max(sa,sb)}–${Math.min(sa,sb)}${timed?' on time':''}.`)+next,{label:'Undo',act:'undo'});
     window.scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
     return;
   }
   if(act==='undo'){
     if(!state.history.length)return;hideToast();
-    const g=state.history.pop();state.plan.unshift({a:g.a,b:g.b});
+    const last=state.history[state.history.length-1],n=state.history.length;
+    // two courts: the game goes back on its court, which must not have started its next game, and
+    // nobody from it may have gone on the other court since
+    const ci=twoC()?(last.court||1)-1:null;
+    if(ci!==null){
+      const c=state.courts[ci],o=state.courts[1-ci];
+      if(c&&(c.sa||c.sb)){toast(`Court ${ci+1} has started its next game, so game ${n} can't come back.`);return;}
+      if(o&&[...o.a,...o.b].some(id=>last.a.includes(id)||last.b.includes(id))){toast(`Someone from game ${n} is now on Court ${2-ci}, so it can't come back.`);return;}
+    }
+    const g=state.history.pop();
     const log=[];for(const s of ['a','b']){let n=g['s'+s];for(const id of g[s]){const c=(g.cr&&g.cr[id])||0;for(let i=0;i<c;i++){log.push({s,by:id});n--;}}for(let i=0;i<n;i++)log.push({s,by:null});}
-    state.cur={sa:g.sa,sb:g.sb,log};
-    if(g.timed&&R().limit)state.cur.start=Date.now()-R().limit*60000;
-    save();render();toast(`Game ${state.history.length+1} is back on court with its score.`);return;
+    const back={sa:g.sa,sb:g.sb,log};
+    if(g.timed&&R().limit)back.start=Date.now()-R().limit*60000;
+    if(ci!==null){state.courts[ci]=Object.assign({a:g.a,b:g.b,at:(state.courts[ci]||{}).at||Date.now()},back);state.plan=plan2();viewCourt=ci;}
+    else{state.plan.unshift({a:g.a,b:g.b});state.cur=back;}
+    save();render();toast(ci!==null?`Game ${n} is back on Court ${ci+1} with its score.`:`Game ${n} is back on court with its score.`);return;
+  }
+  if(act==='rest'){
+    const p=state.players.find(x=>x.id===b.dataset.id);if(!p||!p.here)return;
+    if(p.rest){
+      // back from a break: like a late arrival, no catching up on the games they skipped
+      delete p.rest;
+      const st=buildStats(state.players,state.history),others=state.players.filter(x=>x.here&&!x.rest&&x!==p);
+      if(others.length)p.offset=Math.max(p.offset||0,Math.min(...others.map(x=>st.gp[x.id]+(x.offset||0)))-st.gp[p.id]);
+      replan(`${p.id} is back in. Later games re-planned.`);
+    }else{
+      if(state.players.filter(x=>x.here&&!x.rest).length<=4){toast('Doubles needs at least 4 players.');return;}
+      p.rest=true;replan(`${p.id} is taking a break. Tap their name again when they're ready.`);
+    }
+    return;
+  }
+  if(act==='courts'){
+    const v=+b.dataset.v,r=R();if(![1,2].includes(v)||r.courts===v)return;
+    if(modeLocked()){toast('Finish or reset the games on court first.');return;}
+    if(v===2&&state.players.filter(p=>p.here).length<MIN_TWO){toast(`Two courts need at least ${MIN_TWO} players here.`);return;}
+    if(v===1&&state.players.length>MAX_ONE){toast(`One court takes up to ${MAX_ONE} players. Remove some in Edit players first.`);return;}
+    r.courts=v;sel=null;swapMode=false;viewCourt=0;state.cur={sa:0,sb:0,log:[]};state.courts=[null,null];
+    if(v===2)replan2();
+    else{state.players.forEach(p=>delete p.rest);state.plan=planGames(state.players,state.history,Math.max(0,state.target-state.history.length),planOpts());}
+    save();render();toast(v===2?'Two courts: two games at once.':'One court: one game at a time.');return;
   }
   if(act==='toggle'){
     const p=state.players.find(x=>x.id===b.dataset.id);
@@ -1453,10 +1617,10 @@ document.addEventListener('click',e=>{
     }
     return;
   }
-  if(act==='more'){state.target=state.history.length+1;replan('Added a game.');return;}
+  if(act==='more'){state.target=minTarget()+1;replan('Added a game.');return;}
   if(act==='settarget'){state.target=+b.dataset.n;replan(`Planned ${state.target} games.`);return;}
   if(act==='tinc'){state.target++;replan(`${state.target} games tonight.`);return;}
-  if(act==='tdec'){state.target=Math.max(state.history.length,state.target-1);replan(`${state.target} games tonight.`);return;}
+  if(act==='tdec'){state.target=Math.max(minTarget(),state.target-1);replan(`${state.target} games tonight.`);return;}
   if(act==='clock'){state.clockStart=Date.now();stampDate();save();renderClock();renderSession();return;}
   if(act==='rule'){
     const r=R(),k=b.dataset.k,d=+b.dataset.d;
@@ -1468,7 +1632,7 @@ document.addEventListener('click',e=>{
     if(k==='warmup')r.warmup=clamp(r.warmup+5*d,0,Math.min(60,r.sessionMin-15));
     if(k==='rounds'){
       r.rounds=clamp(r.rounds+d,1,4);
-      state.target=Math.max(state.history.length+(state.plan.length?1:0),r.rounds*gamesToPairAll(state.players.filter(p=>p.here).length));
+      state.target=Math.max(twoC()?minTarget():state.history.length+(state.plan.length?1:0),r.rounds*gamesToPairAll(state.players.filter(p=>p.here).length));
       replan(`${r.rounds} round${r.rounds>1?'s':''}: ${state.target} games.`);return;
     }
     save();render();return;
@@ -1495,7 +1659,7 @@ document.addEventListener('click',e=>{
   }
   if(act==='reset'){
     if(!resetArmed){resetArmed=true;renderSession();clearTimeout(resetT);resetT=setTimeout(()=>{resetArmed=false;renderSession();},3500);return;}
-    resetArmed=false;clearTimeout(resetT);sel=null;swapMode=false;state=newSession(state.players.map(p=>({id:p.id,level:p.level})),state.rules);save();render();goTab('setup');toast('New session ready. Players and game mode are kept.');return;
+    resetArmed=false;clearTimeout(resetT);sel=null;swapMode=false;viewCourt=0;state=newSession(state.players.map(p=>({id:p.id,level:p.level})),state.rules);save();render();goTab('setup');toast('New session ready. Players and game mode are kept.');return;
   }
 });
 // Every in-page link to a tab is handled here, for the same reason: a bare href="#play" does
@@ -1540,9 +1704,15 @@ document.addEventListener('keydown',e=>{
 setInterval(()=>{if(!state)return;renderClock();if(state.clockStart&&!resetArmed)renderSession();},20000);
 // per-game countdown: update the line every second, redraw the court once when time runs out
 setInterval(()=>{
-  if(!state||!R().limit||!state.plan[0])return;
+  if(!state||!R().limit)return;
+  if(twoC()){
+    const c=state.courts[viewCourt],t=$('#gtimer');if(c&&t)t.innerHTML=gameTimerText(c);
+    if(state.courts.map(c=>c?timeIsUp(c):false).join()!==courtTimeUp)renderCourt();
+    return;
+  }
+  if(!state.plan[0])return;
   const t=$('#gtimer');if(t)t.innerHTML=gameTimerText();
-  if(timeIsUp()!==courtTimeUp)renderCourt();
+  if(String(timeIsUp())!==courtTimeUp)renderCourt();
 },1000);
 
 // keep the screen awake while scoring, where the browser allows it
@@ -1553,6 +1723,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 function start(data){
   state=(data&&data.key===KEY&&data.state)||load()||initial();
+  if(!state.courts)state.courts=[null,null];
   render();route();
 }
 if(typeof window!=='undefined'&&window.addEventListener){window.addEventListener('hashchange',route);window.addEventListener('popstate',route);}
