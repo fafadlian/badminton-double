@@ -117,4 +117,4 @@ When levels or attendance change, `replan()` keeps the game on court (once play 
 
 ## Privacy
 
-Session exports contain real names and results. Don't commit them. The `Claude outputs/` folder holds past analysis files and real session data and should stay out of the repo (add it to `.gitignore`).
+Session exports contain real names and results. Don't commit them. The `Claude outputs/` folder holds past analysis files and real session data: it is in `.gitignore` and was removed from the repo on 2026-12-20, because GitHub Pages served it publicly. Older commits still hold it; cleaning the history would mean rewriting it, which hasn't been done.
