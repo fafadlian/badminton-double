@@ -120,9 +120,10 @@ button.chip{min-height:36px;padding:4px 14px}
 /* two courts: switch between courts, each with its live score */
 .ctabsbox{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
 .ctabs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ctab{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:48px;padding:6px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--muted)}
-.ctab b{font-family:var(--font-display);font-weight:700;font-size:1.1rem;text-transform:uppercase;letter-spacing:.04em}
-.ctab .num{font-family:var(--font-display);font-weight:700;font-size:1.3rem}
+.ctab{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-height:48px;padding:6px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--muted);white-space:nowrap;min-width:0}
+/* "Court 2" and a two-digit score like 20–19 must fit side by side in half of a 390 px screen */
+.ctab b{font-family:var(--font-display);font-weight:700;font-size:1rem;text-transform:uppercase;letter-spacing:.02em}
+.ctab .num{font-family:var(--font-display);font-weight:700;font-size:1.25rem}
 .ctab[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
 .ctab[aria-pressed="true"] b{color:var(--accent)}
 /* live sharing */
@@ -1684,7 +1685,9 @@ function queuePush(){if(pushQueued)return;pushQueued=true;setTimeout(()=>{if(!pu
 function syncPush(){
   if(!sync||!sync.ready||!fb)return;
   const {ref,child,update,remove,push,runTransaction}=fb,root=ref(fb.db,'sessions/'+sync.code),base=sync.synced;
-  // finished games: new ones are added together with freeing their court; an undone one is removed
+  // finished games: new ones are added together with freeing their court, in one write, so the
+  // finished game can never sit on court with its final score and be saved twice (tried apart, a
+  // simulated night ran to hundreds of games); an undone one is removed
   const keys=new Set(state.history.filter(g=>g.k).map(g=>g.k));
   for(const k of Object.keys(base.hist))if(!keys.has(k)){remove(child(root,'history/'+k));delete base.hist[k];}
   for(const g of state.history){
@@ -1692,7 +1695,7 @@ function syncPush(){
       g.k=push(child(root,'history')).key;
       const u={['history/'+g.k]:histFb(g)};if(g.court)u['courts/c'+(g.court-1)]=null;
       update(root,u);base.hist[g.k]=str(histFb(g));
-      if(g.court){base.courts[g.court-1]=str(null);base.courtsRaw[g.court-1]=null;}
+      if(g.court){const was=base.courtsRaw[g.court-1];if(was)sync.freed[g.court-1]=was.at;base.courts[g.court-1]=str(null);base.courtsRaw[g.court-1]=null;}
     }else if(base.hist[g.k]&&base.hist[g.k]!==str(histFb(g))){update(root,{['history/'+g.k]:histFb(g)});base.hist[g.k]=str(histFb(g));}
   }
   // players and settings: write only the settings and players this phone changed, each at its own
@@ -1716,7 +1719,9 @@ function syncPush(){
     if(same)fb.set(child(root,'courts/c'+i),c).catch(()=>{});
     else runTransaction(child(root,'courts'),cur=>{
       cur=cur||{};const rc=cur['c'+i],o=cur['c'+(1-i)];
-      if(rc&&(!was||rc.at!==was.at))return;
+      // the court must hold what this phone last saw there, or the game it has just finished: the
+      // write freeing it can reach the database after this transaction first reads the court
+      if(rc&&(!was||rc.at!==was.at)&&rc.at!==sync.freed[i])return;
       if(c&&o&&[...o.a,...o.b].some(id=>c.a.includes(id)||c.b.includes(id)))return;
       if(c)cur['c'+i]=c;else delete cur['c'+i];
       return cur;
@@ -1777,7 +1782,7 @@ async function startSharing(code,joining){
   try{await loadFirebase();}catch(e){liveMsg='';liveErr="Couldn't reach live sharing. Check the phone has signal, and that the Firebase settings and Anonymous sign-in are set up (see the README).";render();return false;}
   const {ref,child,set,onValue,serverTimestamp}=fb,root=ref(fb.db,'sessions/'+code);
   const saved=(()=>{try{return JSON.parse(localStorage.getItem(SHARE_KEY)||'null');}catch(e){return null;}})();
-  sync={code,score:joining?'none':'both',ready:false,joining,synced:syncedFrom(null),unsub:[],devices:{},online:false,planKey:'',lastFill:''};
+  sync={code,score:joining?'none':'both',ready:false,joining,synced:syncedFrom(null),unsub:[],devices:{},online:false,planKey:'',lastFill:'',freed:[0,0]};
   // back after a reload: carry on from the last copy seen, so changes made offline still go up
   if(saved&&saved.code===code&&saved.synced){sync.score=saved.score??sync.score;sync.synced=saved.synced;sync.ready=!joining;}
   if(!joining&&!(saved&&saved.code===code)){
