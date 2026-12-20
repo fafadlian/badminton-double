@@ -18,7 +18,7 @@ const check = (ok, msg) => { if (!ok) { failures++; console.log('  FAIL ' + msg)
 
 function analyse(players, plan) {
   const ids = players.map(p => p.id), st = X.buildStats(players, plan);
-  const lv = Object.fromEntries(players.map(p => [p.id, p.level || 2]));
+  const lv = Object.fromEntries(players.map(p => [p.id, p.level || 3]));
   let unpaired = 0, maxPair = 0;
   for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
     const c = st.P[X.pk(ids[i], ids[j])] || 0;
@@ -35,8 +35,10 @@ function analyse(players, plan) {
   let lop = 0, uneven = 0;
   for (const g of plan) {
     const d = Math.abs(g.a.reduce((s, i) => s + lv[i], 0) - g.b.reduce((s, i) => s + lv[i], 0));
-    if (d >= 2) uneven++;
-    if (d >= 3) lop++;
+    // On levels 1-5. Beginner-Pro called sides 2 levels apart uneven and 3 lopsided; five levels
+    // cover the same range in finer steps (4 steps where there were 3), so those become 3 and 4.
+    if (d >= 3) uneven++;
+    if (d >= 4) lop++;
   }
   const games = ids.map(i => st.gp[i]);
   const top = Math.max(...Object.values(lv)), low = Math.min(...Object.values(lv));
@@ -51,7 +53,7 @@ function analyse(players, plan) {
 // even: the 'Even games' pairing mode from Setup > Matchups. It trades rule 1, even game counts
 // and the shared-out top level for matched sides, so those checks loosen and the side checks tighten.
 function run(label, n, levels = {}, rounds = 1, games = null, even = false) {
-  const players = NAMES.slice(0, n).map(id => ({ id, here: true, offset: 0, level: levels[id] || 2 }));
+  const players = NAMES.slice(0, n).map(id => ({ id, here: true, offset: 0, level: levels[id] || 3 }));
   const count = games ?? gamesToPairAll(n) * rounds;
   const opts = even ? { even: true } : {};
   const t0 = Date.now();
@@ -81,44 +83,49 @@ function run(label, n, levels = {}, rounds = 1, games = null, even = false) {
   }
   // Matched sides narrow the usable foursomes, so 'even' is allowed one extra game in a row on the bench.
   check(r.worst <= Math.max(2, n - 6) + (even ? 1 : 0), `${label}: someone sits out ${r.worst} games in a row`);
-  // Sides should be matched: rule 1 forces two Beginners to partner sooner or later, so a few
-  // uneven games are unavoidable, but a blowout like Advanced+Intermediate vs two Beginners
-  // should be rare. polish() evens these out without touching partnerships.
-  if (r.top > r.low && !even) check(r.lop <= Math.ceil(count / 10), `${label}: ${r.lop} lopsided games (sides three levels apart) in ${count}`);
-  // Even games is the point of the mode: never a game three levels apart, and two levels apart
+  // Sides should be matched: rule 1 forces the two weakest players to partner sooner or later, so a
+  // few uneven games are unavoidable, but a blowout like a 4 and a 3 against two 2s should be rare. polish() evens these out without touching partnerships.
+  if (r.top > r.low && !even) check(r.lop <= Math.ceil(count / 10), `${label}: ${r.lop} lopsided games (sides four levels apart) in ${count}`);
+  // Even games is the point of the mode: never a game four levels apart, and three levels apart
   // only rarely. It used to promise no uneven game at all from 7 players up, and that is what
   // locked the plan: with two players at the top level the only dead-level games are the ones
   // holding both, so they could never partner. Even mode now spends a couple of uneven games to
   // finish the rotation, so this is a budget rather than a ban - the same shape as mix's lopsided
   // budget below it. What must not come back is the lopsided game.
   if (r.top > r.low && even) {
-    check(r.lop === 0, `${label}: ${r.lop} lopsided games (sides three levels apart) in ${count}`);
-    check(r.uneven <= Math.max(2, Math.ceil(count / 10)), `${label}: ${r.uneven} uneven games (sides two levels apart) in ${count}`);
+    check(r.lop === 0, `${label}: ${r.lop} lopsided games (sides four levels apart) in ${count}`);
+    check(r.uneven <= Math.max(2, Math.ceil(count / 10)), `${label}: ${r.uneven} uneven games (sides three levels apart) in ${count}`);
   }
   // Sharing out the top level is what 'even' trades away: matched sides mean the strongest players
-  // face each other, so the Beginners may face them rarely or never. Only 'mix' promises this.
+  // face each other, so the weakest may face them rarely or never. Only 'mix' promises this.
   if (r.top > r.low && !even) {
     const f = Object.values(r.facedTop), mean = f.reduce((a, b) => a + b, 0) / f.length;
     if (n <= 7) check(Math.max(...f) - Math.min(...f) <= 1, `${label}: facing the top level is not shared out evenly`);
-    for (const [id, v] of Object.entries(r.facedTop)) if (r.lv[id] === r.low && r.low < 2) check(v <= Math.ceil(mean), `${label}: lowest level ${id} faces the top level ${v} times, more than the ${mean.toFixed(1)} average`);
+    for (const [id, v] of Object.entries(r.facedTop)) if (r.lv[id] === r.low && r.low < 3) check(v <= Math.ceil(mean), `${label}: lowest level ${id} faces the top level ${v} times, more than the ${mean.toFixed(1)} average`);
   }
   return r;
 }
 
 // Every level mix, run in both pairing modes.
 const MIXES = [
-  ['7 players, one Advanced', 7, { Ana: 3 }],
-  ['7 players, one Advanced, one Beginner', 7, { Ana: 3, Gus: 1 }],
-  ['7 players, Pro, Advanced, Beginner', 7, { Ana: 4, Ben: 3, Gus: 1 }],
-  ['6 players, one Advanced, one Beginner', 6, { Ana: 3, Fay: 1 }],
-  ['5 players, one Advanced, one Beginner', 5, { Ana: 3, Eli: 1 }],
-  ['8 players, one Advanced, two Beginners', 8, { Ana: 3, Gus: 1, Hal: 1 }],
-  ['10 players, one Advanced, one Beginner', 10, { Ana: 3, Jon: 1 }],
-  ['10 players, one Advanced, one Beginner, 14 games', 10, { Ana: 3, Jon: 1 }, 1, 14],
-  ['8 players, two Advanced, four Beginners', 8, { Ana: 3, Ben: 3, Eli: 1, Fay: 1, Gus: 1, Hal: 1 }],
-  ['8 players, a Pro and an Advanced, two Beginners', 8, { Ana: 4, Ben: 3, Gus: 1, Hal: 1 }],
-  ['10 players, a Pro and an Advanced, two Beginners', 10, { Ana: 4, Ben: 3, Ivy: 1, Jon: 1 }],
-  ['10 players, a Pro, two Advanced, four Beginners', 10, { Ana: 4, Ben: 3, Cal: 3, Gus: 1, Hal: 1, Ivy: 1, Jon: 1 }],
+  // Levels run 1-5 and everyone not named is at 3. These were the Beginner-Pro mixes (1-4, default 2)
+  // moved up one step, which plans the same games: the planner only compares levels with each other.
+  ['7 players, one at 4', 7, { Ana: 4 }],
+  ['7 players, one at 4, one at 2', 7, { Ana: 4, Gus: 2 }],
+  ['7 players, a 5, a 4 and a 2', 7, { Ana: 5, Ben: 4, Gus: 2 }],
+  ['6 players, one at 4, one at 2', 6, { Ana: 4, Fay: 2 }],
+  ['5 players, one at 4, one at 2', 5, { Ana: 4, Eli: 2 }],
+  ['8 players, one at 4, two at 2', 8, { Ana: 4, Gus: 2, Hal: 2 }],
+  ['10 players, one at 4, one at 2', 10, { Ana: 4, Jon: 2 }],
+  ['10 players, one at 4, one at 2, 14 games', 10, { Ana: 4, Jon: 2 }, 1, 14],
+  ['8 players, two at 4, four at 2', 8, { Ana: 4, Ben: 4, Eli: 2, Fay: 2, Gus: 2, Hal: 2 }],
+  ['8 players, a 5 and a 4, two at 2', 8, { Ana: 5, Ben: 4, Gus: 2, Hal: 2 }],
+  ['10 players, a 5 and a 4, two at 2', 10, { Ana: 5, Ben: 4, Ivy: 2, Jon: 2 }],
+  ['10 players, a 5, two at 4, four at 2', 10, { Ana: 5, Ben: 4, Cal: 4, Gus: 2, Hal: 2, Ivy: 2, Jon: 2 }],
+  // the full 1-5 range, new with the five-level scale
+  ['8 players, a 5 and a 1', 8, { Ana: 5, Hal: 1 }],
+  ['9 players, two at 5, two at 1', 9, { Ana: 5, Ben: 5, Hal: 1, Ivy: 1 }],
+  ['10 players, every level from 1 to 5', 10, { Ana: 5, Ben: 4, Cal: 4, Ivy: 2, Jon: 1 }],
 ];
 
 console.log('Without levels');
@@ -138,7 +145,7 @@ MIXES.forEach(([label, n, levels, rounds, games], i) => {
 });
 console.log('Even games with one level present plans the same games as mixing everyone');
 for (const n of [6, 8, 10]) {
-  const players = NAMES.slice(0, n).map(id => ({ id, here: true, offset: 0, level: 2 }));
+  const players = NAMES.slice(0, n).map(id => ({ id, here: true, offset: 0, level: 3 }));
   const count = gamesToPairAll(n);
   const a = JSON.stringify(X.planGames(players, [], count, { even: true }));
   const b = JSON.stringify(X.planGames(players, [], count));
@@ -150,7 +157,7 @@ for (const n of [6, 8, 10]) {
 // step. Whenever a court frees up, the app re-plans from what has happened and puts the first
 // planned game on it, which is what this does, looking as far ahead as the app does.
 function night(n, target, levels = {}, even = false, seed = 1) {
-  const players = NAMES.slice(0, n).map(id => ({ id, here: true, offset: 0, level: levels[id] || 2 }));
+  const players = NAMES.slice(0, n).map(id => ({ id, here: true, offset: 0, level: levels[id] || 3 }));
   const rnd = X.mulberry32(seed), opts = even ? { even: true } : {};
   const courts = [null, null], ends = [0, 0], history = [];
   let t = 0, maxMs = 0, clash = 0, waitTwice = 0, worstWait = 0;
@@ -209,10 +216,10 @@ function runTwo(label, n, target, levels = {}, even = false, seed = 1) {
   const roomForAll = target * 2 >= a.pairs;
   if (roomForAll) check(a.unpaired <= 4, `${label}: ${a.unpaired} partnerships never happen`);
   else check(a.maxPair <= 2, `${label}: a pair partners ${a.maxPair} times while ${a.unpaired} pairs never do`);
-  // Same promises as one court: 'even' never has a game three levels apart, 'mix' only rarely.
+  // Same promises as one court: 'even' never has a game four levels apart, 'mix' only rarely.
   if (a.top > a.low) {
-    if (even) check(a.lop === 0, `${label}: ${a.lop} lopsided games (sides three levels apart)`);
-    else check(a.lop <= Math.ceil(target / 10), `${label}: ${a.lop} lopsided games (sides three levels apart) in ${target}`);
+    if (even) check(a.lop === 0, `${label}: ${a.lop} lopsided games (sides four levels apart)`);
+    else check(a.lop <= Math.ceil(target / 10), `${label}: ${a.lop} lopsided games (sides four levels apart) in ${target}`);
   }
   check(r.maxMs < 1500, `${label}: a re-plan took ${r.maxMs}ms, too slow for a phone`);
   return a;
@@ -222,10 +229,11 @@ for (const [n, target] of [[9, 18], [10, 23], [11, 28], [12, 33], [12, 20], [14,
   for (const seed of [1, 2, 3]) runTwo(`${n} players, ${target} games, night ${seed}`, n, target, {}, false, seed);
 console.log('Two courts with levels');
 const MIXES2 = [
-  ['10 players, one Advanced, one Beginner', 10, 23, { Ana: 3, Jon: 1 }],
-  ['12 players, a Pro, two Advanced, three Beginners', 12, 24, { Ana: 4, Ben: 3, Cal: 3, Jon: 1, Kat: 1, Leo: 1 }],
-  ['16 players, two Advanced, four Beginners', 16, 24, { Ana: 3, Ben: 3, Mia: 1, Ned: 1, Ola: 1, Pip: 1 }],
-  ['12 players, a Pro and two Beginners, 30 games', 12, 30, { Ana: 4, Ben: 1, Cal: 1 }],
+  ['10 players, one at 4, one at 2', 10, 23, { Ana: 4, Jon: 2 }],
+  ['12 players, a 5, two at 4, three at 2', 12, 24, { Ana: 5, Ben: 4, Cal: 4, Jon: 2, Kat: 2, Leo: 2 }],
+  ['16 players, two at 4, four at 2', 16, 24, { Ana: 4, Ben: 4, Mia: 2, Ned: 2, Ola: 2, Pip: 2 }],
+  ['12 players, a 5 and two at 2, 30 games', 12, 30, { Ana: 5, Ben: 2, Cal: 2 }],
+  ['16 players, every level from 1 to 5', 16, 24, { Ana: 5, Ben: 5, Cal: 4, Dee: 4, Mia: 2, Ned: 2, Ola: 1, Pip: 1 }],
 ];
 for (const [label, n, target, levels] of MIXES2) {
   runTwo(label, n, target, levels, false);
@@ -235,7 +243,7 @@ console.log('Two courts never change one-court plans');
 {
   // planGames without courts:2 must ignore everything two-court; the one-court checks above cover
   // that, and this makes sure the two-court entry point does not leak into a plain call.
-  const players = NAMES.slice(0, 8).map(id => ({ id, here: true, offset: 0, level: 2 }));
+  const players = NAMES.slice(0, 8).map(id => ({ id, here: true, offset: 0, level: 3 }));
   const a = JSON.stringify(X.planGames(players, [], 14)), b = JSON.stringify(X.planGames(players, [], 14, { onCourt: ['Ana'] }));
   check(a === b, 'onCourt without courts:2 changed a one-court plan');
 }

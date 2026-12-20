@@ -30,7 +30,7 @@ The top of every tab shows the day and date of the session, taken from when you 
 - **Two courts.** Two games at once for 9 to 20 players. Each time a court finishes, its next game is picked from the players who aren't on the other court, so whoever has waited longest goes on. See [Two courts](#two-courts).
 - **Breaks.** On two courts, tap a name under **Players** on the Play tab and they're left out of the next games until you tap them again.
 - **Live sharing.** Score each court on its own phone. Every point shows on every phone as it happens, and it keeps working through patchy signal. See [Live sharing](#live-sharing).
-- **Levels.** Each player can be set as Beginner, Intermediate, Advanced or Pro. The planner shares out games against the top level evenly, so the weakest player doesn't keep getting the strongest opponents.
+- **Levels.** Each player has a level from 1 to 5, with 5 the strongest. The planner shares out games against the top level evenly, so the weakest player doesn't keep getting the strongest opponents.
 - **Matchups.** Choose what comes first when levels differ: **Mix everyone** (the default) or **Even games**. Each says what it costs before you pick it.
 - **Late arrivals and early leavers.** Mark someone as here or not here and the remaining games are re-planned. The game on court stays as it is unless someone in it leaves.
 - **Scoring from one phone.** Tap a player's name to give their side the point and credit that player, or tap a side's score when nobody in particular earned it. **Undo last point** takes back the last tap. Scores follow the game mode you pick, so a game can't be finished on an impossible score.
@@ -49,13 +49,15 @@ The top of every tab shows the day and date of the session, taken from when you 
 
 ## Levels
 
-Set each player's level on **Setup → Players**: Beginner, Intermediate, Advanced or Pro. It can be the player's own view or the group's, and it only needs to be right relative to whoever is playing that night. Everyone starts at Intermediate.
+Set each player's level on **Setup → Players**, from 1 to 5 with 5 the strongest. It can be the player's own view or the group's, and it only needs to be right relative to whoever is playing that night. Everyone starts at 3.
+
+Levels used to be Beginner, Intermediate, Advanced and Pro. Sessions and files saved with those come back with everyone at 3, so set the levels again once.
 
 Levels never change who partners whom: everyone still partners everyone, game counts stay even, and nobody sits out twice in a row (with up to 7 players). They only decide who plays against the strongest players:
 
 - Games against the top level are shared out evenly. With one top-level player among 7, everyone faces them exactly twice.
 - The lowest level never faces the top level more than anyone else.
-- The two sides of each game are matched so they add up to about the same level, so you rarely get Advanced + Intermediate against two Beginners.
+- The two sides of each game are matched so they add up to about the same level, so you rarely get a 4 and a 3 against two 2s.
 - If everyone is at the same level, the rule switches off and the plan is the same as before.
 
 Because everyone still partners everyone, the two weakest players do partner each other at some point, and whoever they face will be stronger. A few uneven games are the price of the full rotation; the planner keeps them to a minimum.
@@ -70,12 +72,12 @@ Change a level at any time and the games after the one on court are re-planned. 
 |---|---|---|
 | Every pair partners at least once | Yes | Usually, but a pair or two can miss out |
 | Games each | Within 1 of each other | Within 2 |
-| Sides matched by level | Mostly; a few uneven games are left | Close in every game; a couple a night can still be a level apart, never more |
+| Sides matched by level | Mostly; a few uneven games are left | Close in every game; sides can be a level or two apart, rarely three, never four |
 | Games against the strongest shared out | Yes | No: the strong players face each other more than they otherwise would |
 
 **Mix everyone** is the default because a night where the weakest and the strongest never meet isn't what most social groups turn up for. **Even games** is the right choice for a competitive group that wants close games and doesn't mind the night splitting into a stronger and a weaker half.
 
-Even games allows a one-level gap between the sides and a two-level gap now and then. That slack is deliberate. Insisting on a dead-level game backs the planner into a corner when only two players share the top level: the only balanced games either of them can be in are the ones holding **both**, on opposite sides, so they can never partner and are permanent opponents. The slack is what lets the rotation finish.
+Even games allows a gap of a level or two between the sides, and three now and then. That slack is deliberate. Insisting on a dead-level game backs the planner into a corner when only two players share the top level: the only balanced games either of them can be in are the ones holding **both**, on opposite sides, so they can never partner and are permanent opponents. The slack is what lets the rotation finish.
 
 Changing this re-plans the games after the one on court, so you can switch mid-session if the first few games feel wrong.
 
@@ -178,7 +180,9 @@ With 6 or 7 players the planner avoids anyone sitting out two games in a row. Wi
 
 ## Awards
 
-Each award comes from a rule about the night's results, not from AI, so it works offline. The app gives each player their strongest award, and no two players share one. On a quiet night the fallbacks at the bottom of the table fill the gaps, so everyone still ends up with a title of their own.
+Each award comes from a rule about the night's results, not from AI, so it works offline. The app gives each player their strongest award, and no two players share one, except **Dream Team**, which goes to both partners. On a quiet night the fallbacks at the bottom of the table fill the gaps, so everyone still ends up with a title of their own, even with 20 players.
+
+Comeback Kid, Front Runner and Hot Streak read the order the points were won in. The app saves that with every game now; games saved before it did don't count for them.
 
 | Award | Earned by |
 |---|---|
@@ -196,13 +200,25 @@ Each award comes from a rule about the night's results, not from AI, so it works
 | The Metronome | The steadiest margins |
 | The Rollercoaster | The wildest swings between big wins and big losses |
 | Iron Lungs | The most total points played |
+| Kingmaker | Their partners won more with them than with anyone else |
+| Dream Team | The pair with the best record together (2+ games, 3 in 4 won): both partners get it |
+| Nemesis | Beating the same opponent the most times (3 or more) |
+| Revenge | Losing to someone, then beating them later |
+| Comeback Kid | Winning from a third of the target down, like 5 down in a game to 15 |
+| Front Runner | Winning 2+ games without ever being behind |
+| Hot Streak | The longest run of points in a row on the night (5 or more) |
+| Underdog | Beating a side whose levels add up to 2 or more above theirs |
+| Demolition | The biggest win of the night, by half the target or more |
+| Heartbreaker | Losing 2+ games by just 1 or 2 points |
 | The First One On / The Last One Off | Opening or closing the night on court |
-| The Social Butterfly / The Utility Player / The Workhorse / The Grafter | Fallbacks when nothing else fits |
+| The Social Butterfly / The Utility Player / The Workhorse / The Grafter / The Point Collector / The Steady Hand / The Team Player / The Sparring Partner / The Early Bird / The Night Owl / The Court 1 (or 2) Regular | Fallbacks when nothing else fits |
+
+**Copy for group chat** on Results copies the standings, every award with its reason, and the game of the night, ready to paste.
 
 ## Using it at the court
 
 1. Open the site on the phone you'll score with. Use **Add to Home Screen** to get an app icon.
-2. On **Setup**, tap **Edit players** to rename people, or add players up to 10. Mark anyone who hasn't arrived as **Not here**.
+2. On **Setup**, tap **Edit players** to rename people, or add players up to 10 (20 on two courts). Mark anyone who hasn't arrived as **Not here**.
 3. If the group is mixed, check **Matchups**: mix everyone, or keep every game close.
 4. Pick a **Game mode** and check the **Session** planner fits your booking, then tap **Start playing**.
 5. On **Play**, start the session clock, score each game and tap **Finish**.
@@ -240,6 +256,7 @@ Every push to `main` redeploys the site.
 | `docs/` | Screenshots for this README |
 | `database.rules.json` | Security rules for live sharing, to paste into Firebase |
 | `tests/planner-check.mjs` | Checks the planner, one court and two: run `node tests/planner-check.mjs` |
+| `tests/awards-check.mjs` | Checks the awards over 3,000 simulated nights of 4–20 players: run `node tests/awards-check.mjs` |
 | `tests/browser/` | Drives the app in headless Chrome: one court, two courts, and two phones sharing live against a local database stand-in. Setup steps are at the top of `run.mjs` |
 | `CLAUDE.md` | Notes for Claude Code: structure, decisions and conventions |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are |

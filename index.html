@@ -426,7 +426,7 @@ function planGames(players,history,count,opts={}){
   const sitW=active.length>=8?8:25,sitF=active.length>=8?10:40;
   const off={};players.forEach(p=>off[p.id]=p.offset||0);
   // Levels: share out games against the top level evenly, and the lowest level faces them least.
-  const lvl={};players.forEach(p=>lvl[p.id]=p.level||2);
+  const lvl={};players.forEach(p=>lvl[p.id]=p.level||3);
   const lv=active.map(id=>lvl[id]),topL=Math.max(...lv),lowL=Math.min(...lv),rule=topL>lowL;
   const isTop=id=>rule&&lvl[id]===topL,isLow=id=>rule&&lvl[id]===lowL;
   // Even sides: the two pairs in a game should add up to about the same level, so nobody gets
@@ -454,7 +454,7 @@ function planGames(players,history,count,opts={}){
   const even=rule&&!!opts.even;
   const UNC=even?200:1000;
   const balW=rule?(even?18:4):0;
-  const gap2=g=>{const d=Math.abs(lvl[g.a[0]]+lvl[g.a[1]]-lvl[g.b[0]]-lvl[g.b[1]]);return even?Math.max(0,d-1)**2:d**2;};
+  const gap2=g=>{const d=Math.abs(lvl[g.a[0]]+lvl[g.a[1]]-lvl[g.b[0]]-lvl[g.b[1]])*(even?0.75:1);return even?Math.max(0,d-1)**2:d**2;};
   const F0={};active.forEach(id=>F0[id]=0);
   const faceTop=(g,F)=>{for(const [s,o] of [[g.a,g.b],[g.b,g.a]]){const t=s.filter(isTop).length;if(t)for(const x of o)if(!isTop(x)&&x in F)F[x]+=t;}};
   if(rule)history.forEach(g=>faceTop(g,F0));
@@ -652,7 +652,9 @@ const gamesToPairAll=n=>Math.ceil(n*(n-1)/4);
 // limit: minutes per game (0 = off); timeUp: what a level score means when time runs out ('golden' = next point wins, 'draw')
 // pairing: what the planner puts first when levels differ - 'mix' = everyone partners everyone, 'even' = matched sides
 // courts: 1, or 2 for two games at once (Setup > Courts)
-const DEFAULT_RULES={target:15,deuce:'cap',cap:20,limit:0,timeUp:'golden',sessionMin:120,warmup:0,rounds:1,pairing:'mix',courts:1};
+// scale: levels run 1-5. Sessions saved before 2026-12-20 used Beginner-Pro (1-4) and have no scale;
+// their levels are reset to 3, the middle, when they are loaded, imported or joined (oldScale below).
+const DEFAULT_RULES={target:15,deuce:'cap',cap:20,limit:0,timeUp:'golden',sessionMin:120,warmup:0,rounds:1,pairing:'mix',courts:1,scale:5};
 const PRESETS=[
   {id:'club15',label:'Club 15',r:{target:15,deuce:'cap',cap:20,limit:0}},
   {id:'quick11',label:'Quick 11',r:{target:11,deuce:'cap',cap:15,limit:0}},
@@ -676,6 +678,9 @@ function sanitizeRules(x){
   return r;
 }
 function R(){if(!state.rules)state.rules=sanitizeRules(null);return state.rules;}
+const oldScale=rules=>!(rules&&rules.scale===5);
+// a saved point order is only kept if it adds up to the score
+const okQ=(q,sa,sb)=>typeof q==='string'&&/^[ab]*$/.test(q)&&q.length===sa+sb&&q.split('a').length-1===sa;
 // what planGames needs from the rules: the pairing mode picked in Setup > Matchups
 function planOpts(r){return {even:(r||R()).pairing==='even'};}
 const maxPts=(r=R())=>r.deuce==='none'?r.target:r.deuce==='cap'?r.cap:99;
@@ -712,7 +717,7 @@ const rec=(W,D,P,three)=>D||three?`${W}–${D||0}–${P-W-(D||0)}`:`${W}–${P-W
 const anyDraws=()=>state.history.some(g=>g.sa===g.sb);
 
 function newSession(names,rules){
-  const players=names.map(n=>typeof n==='string'?{id:n,here:true,offset:0,level:2}:{id:n.id,here:true,offset:0,level:n.level||2});
+  const players=names.map(n=>typeof n==='string'?{id:n,here:true,offset:0,level:3}:{id:n.id,here:true,offset:0,level:n.level||3});
   const r=sanitizeRules(rules);
   const target=r.rounds*gamesToPairAll(players.length);
   const s={players,history:[],plan:[],cur:{sa:0,sb:0,log:[]},courts:[null,null],target,clockStart:null,rules:r};
@@ -771,15 +776,16 @@ function removePoint(side,cur=state.cur){
 }
 
 // ---------- levels ----------
-const LEVELS=['Beginner','Intermediate','Advanced','Pro'];
+// levels 1 (lowest) to 5 (highest); new players start at 3
+const LEVELS=[1,2,3,4,5];
 function levelNote(){
-  const here=state.players.filter(p=>p.here),lv=here.map(p=>p.level||2);
+  const here=state.players.filter(p=>p.here),lv=here.map(p=>p.level||3);
   if(!here.length)return '';
   const top=Math.max(...lv),low=Math.min(...lv);
   if(top===low)return 'Everyone here is at the same level, so matchups only follow the partner rotation.';
-  const at=l=>here.filter(p=>(p.level||2)===l).map(p=>p.id),names=l=>at(l).join(', ');
-  const first=`Games against the top level (${names(top)}) are shared out evenly, so nobody faces them more than their share.`;
-  return at(low).length===here.length-at(top).length?first:`${first} The lowest level (${names(low)}) never faces them more than anyone else.`;
+  const at=l=>here.filter(p=>(p.level||3)===l).map(p=>p.id),names=l=>at(l).join(', ');
+  const first=`Games against the top level here, ${top} (${names(top)}), are shared out evenly, so nobody faces them more than their share.`;
+  return at(low).length===here.length-at(top).length?first:`${first} The lowest level here, ${low} (${names(low)}), never faces them more than anyone else.`;
 }
 // ---------- session planner: how long a game takes, and how many fit ----------
 function pace(){
@@ -1056,8 +1062,24 @@ function archetypes(){
   const mg=g=>Math.abs(g.sa-g.sb);
   const closestI=H.reduce((b,g,i)=>mg(g)<mg(H[b])||(mg(g)===mg(H[b])&&g.sa+g.sb>H[b].sa+H[b].sb)?i:b,0);
   const C=[],add=(id,key,title,score,why)=>C.push({id,key,title,score,why});
+  const pc=x=>`${Math.round(x*100)}%`,sc=x=>x.win?1:x.m===0?0.5:0; // a draw counts as half
+  // Point by point, from games that saved the order points were won in (q): each side's longest run
+  // of points, its deepest deficit (with the score then), and whether it was ever behind.
+  const F=H.map(g=>{
+    if(!okQ(g.q,g.sa,g.sb))return null;
+    let a=0,b=0,run=0,last='';const best={a:0,b:0},deep={a:{d:0},b:{d:0}},behind={a:false,b:false};
+    for(const s of g.q){
+      if(s==='a')a++;else b++;run=s===last?run+1:1;last=s;if(run>best[s])best[s]=run;
+      if(b-a>deep.a.d)deep.a={d:b-a,me:a,them:b};if(a-b>deep.b.d)deep.b={d:a-b,me:b,them:a};
+      if(a<b)behind.a=true;if(b<a)behind.b=true;
+    }
+    return {best,deep,behind};});
+  const maxRun=Math.max(0,...F.filter(Boolean).map(f=>Math.max(f.best.a,f.best.b)));
+  const runSides=F.filter(Boolean).reduce((n,f)=>n+(f.best.a===maxRun)+(f.best.b===maxRun),0);
+  const bigM=Math.max(...H.map(g=>Math.abs(g.sa-g.sb))),bigGames=H.filter(g=>Math.abs(g.sa-g.sb)===bigM).length;
+  const lvOf=id=>(state.players.find(p=>p.id===id)||{}).level||3;
   for(const r of pl){
-    const G=R[r.id];
+    const G=R[r.id],side=x=>H[x.i].a.includes(r.id)?'a':'b';
     if(r===top&&r.W>0){
       const beat=new Set();G.filter(x=>x.m<0).forEach(x=>x.opp.forEach(o=>beat.add(o)));
       add(r.id,'boss','The Final Boss',100,`Top of the table at ${rec(r.W,r.D,r.P)}. ${!beat.size?'Nobody beat them all night.':beat.size<=2?`Only ${[...beat].join(' and ')} managed to beat them.`:`Lost only ${G.filter(x=>x.m<0).length} of ${r.P} games.`}`);
@@ -1085,6 +1107,60 @@ function archetypes(){
       if(wb>=2&&wb-wa>=swing)add(r.id,'finish','Strong Finisher',60+(wb-wa)/h*20,`Won ${wb} of their last ${h} games after ${wa} of their first ${h}.`);
       if(wa>=2&&wa-wb>=swing)add(r.id,'blocks','Out of the Blocks',48+(wa-wb)/h*10,`Won ${wa} of their first ${h} games.`);
     }
+    // Partners and rivals.
+    // Kingmaker: their partners did better with them than with anyone else.
+    if(r.P>=3){
+      let n=0,s=0;
+      for(const x of G){const o=R[x.mate].filter(y=>y.mate!==r.id);if(o.length){n++;s+=o.reduce((t,y)=>t+sc(y),0)/o.length;}}
+      const base=n>=2?s/n:1;
+      if(r.wr-base>=0.25)add(r.id,'king','Kingmaker',60+(r.wr-base)*40,`Their partners won ${pc(r.wr)} of games with them and ${pc(base)} with anyone else.`);
+    }
+    // Nemesis: beat one opponent more times than anyone.
+    {
+      const by={};G.forEach(x=>x.opp.forEach(o=>{const t=by[o]=by[o]||{w:0,g:0};t.g++;if(x.win)t.w++;}));
+      const [o,t]=Object.entries(by).sort((p,q)=>q[1].w-p[1].w||p[1].g-q[1].g||p[0].localeCompare(q[0]))[0]||[];
+      if(t&&t.w>=3)add(r.id,'nemesis','Nemesis',58+t.w*2+(t.w===t.g?4:0),t.w===t.g?`Beat ${o} every time they met: ${t.w} games out of ${t.w}.`:`Beat ${o} in ${t.w} of the ${t.g} games they faced each other.`);
+    }
+    // Revenge: lost to someone, then beat them later.
+    {
+      let rv=null;
+      for(const x of G)if(x.win)for(const o of x.opp){const lost=G.find(y=>y.i<x.i&&y.m<0&&y.opp.includes(o));if(lost&&(!rv||x.m-lost.m>rv.x.m-rv.lost.m))rv={o,lost,x};}
+      if(rv)add(r.id,'revenge','Revenge',57+Math.min(10,rv.x.m-rv.lost.m)/2,`Lost to ${rv.o} ${gtxt(rv.lost)}, then beat them ${gtxt(rv.x)}.`);
+    }
+    // Point by point.
+    // Comeback Kid: won after being a third of the target or more behind (5 down in a game to 15).
+    {
+      let cb=null;
+      for(const x of G){const f=F[x.i];if(!f||!x.win)continue;const d=f.deep[side(x)],need=Math.max(3,Math.round((H[x.i].to||15)/3));if(d.d>=need&&(!cb||d.d>cb.d.d))cb={x,d};}
+      if(cb)add(r.id,'comeback','Comeback Kid',70+cb.d.d,`Came back from ${cb.d.me}–${cb.d.them} down to win ${gtxt(cb.x)}.`);
+    }
+    // Front Runner: won games without ever being behind.
+    {
+      const fr=G.filter(x=>x.win&&F[x.i]&&!F[x.i].behind[side(x)]).sort((p,q)=>q.m-p.m);
+      if(fr.length>=2)add(r.id,'front','Front Runner',50+fr.length*3,`Won ${fr.length} games without ever being behind, like ${gtxt(fr[0])}.`);
+    }
+    // Hot Streak: the longest run of points in a row on the night, 5 or more.
+    {
+      const hs=G.filter(x=>F[x.i]&&F[x.i].best[side(x)]===maxRun)[0];
+      if(hs&&maxRun>=5)add(r.id,'run','Hot Streak',64+maxRun,`Won ${maxRun} points in a row with ${hs.mate} in game ${hs.i+1}, the ${runSides>1?'joint-':''}longest run of the night.`);
+    }
+    // Score and levels.
+    // Underdog: beat a side whose levels added up to 2 or more above their own.
+    {
+      let ud=null;
+      for(const x of G){if(!x.win)continue;const gap=x.opp.reduce((s,o)=>s+lvOf(o),0)-lvOf(r.id)-lvOf(x.mate);if(gap>=2&&(!ud||gap>ud.gap))ud={gap,x};}
+      if(ud)add(r.id,'underdog','Underdog',66+ud.gap*3,`Beat a side ${ud.gap} levels stronger, ${gtxt(ud.x)}.`);
+    }
+    // Demolition: the biggest win of the night, by half the target or more.
+    {
+      const dm=G.find(x=>x.win&&x.m===bigM&&bigM>=Math.ceil((H[x.i].to||15)/2));
+      if(dm)add(r.id,'demo','Demolition',62,`Won ${gtxt(dm)}, the ${bigGames>1?'joint-':''}biggest win of the night.`);
+    }
+    // Heartbreaker: lost two or more games by 1 or 2 points.
+    {
+      const hb=G.filter(x=>x.m<0&&x.m>=-2);
+      if(hb.length>=2)add(r.id,'heart','Heartbreaker',50+hb.length*3,`Lost ${hb.length} games by just 1 or 2 points, like ${gtxt(hb[hb.length-1])}. So close.`);
+    }
     // Fallbacks. Scored below every real award, so they never displace one, but keyed like any
     // other award, so the loop below hands each to a different player. Without enough of these a
     // quiet night ends with two or three people holding the same leftover title.
@@ -1094,10 +1170,38 @@ function archetypes(){
     add(r.id,'utility','The Utility Player',7,`Lined up against ${new Set(G.flatMap(x=>x.opp)).size} different opponents tonight.`);
     add(r.id,'workhorse','The Workhorse',6,`${r.pf+r.pa} points played across ${r.P} games.`);
     add(r.id,'grafter','The Grafter',5,`${r.P} games and ${r.pf} points, no complaints.`);
+    // More fallbacks for big nights: with 16-20 players on two courts the six above ran out, and
+    // two to four players ended up as The Regular. Each has a reason for anyone who played.
+    const said=x=>`${x.win?'won':x.m===0?'drew':'lost'} ${Math.max(x.sf,x.so)}–${Math.min(x.sf,x.so)}`;
+    add(r.id,'collector','The Point Collector',4.5,`Scored ${r.pf} points, ${(r.pf/r.P).toFixed(1)} a game.`);
+    add(r.id,'steady','The Steady Hand',4,`Won ${pc(r.pw)} of the points they played.`);
+    {const by={};G.forEach(x=>{const t=by[x.mate]=by[x.mate]||{w:0,d:0,g:0};t.g++;if(x.win)t.w++;else if(x.m===0)t.d++;});
+     const [m,t]=Object.entries(by).sort((p,q)=>(q[1].w+q[1].d/2)/q[1].g-(p[1].w+p[1].d/2)/p[1].g||q[1].g-p[1].g||p[0].localeCompare(q[0]))[0];
+     add(r.id,'team','The Team Player',3.5,`Best partnership tonight: with ${m}, ${rec(t.w,t.d,t.g)}.`);}
+    {const by={};G.forEach(x=>x.opp.forEach(o=>by[o]=(by[o]||0)+1));const [o,k]=Object.entries(by).sort((p,q)=>q[1]-p[1]||p[0].localeCompare(q[0]))[0];
+     add(r.id,'spar','The Sparring Partner',3,k>1?`Faced ${o} ${k} times, more than anyone else.`:`Faced ${Object.keys(by).length} different opponents, each once.`);}
+    add(r.id,'early','The Early Bird',2.5,`Their night started in game ${G[0].i+1}: ${said(G[0])}.`);
+    add(r.id,'owl','The Night Owl',2,`Their night ended in game ${G[G.length-1].i+1}: ${said(G[G.length-1])}.`);
+    {const on=[1,2].map(c=>G.filter(x=>H[x.i].court===c).length),c=on[1]>on[0]?2:1;
+     if(on[c-1]>r.P/2)add(r.id,'courtreg',`The Court ${c} Regular`,1.5,`Played ${on[c-1]} of their ${r.P} games on Court ${c}.`);}
   }
+  // Dream Team: the pair with the best record together, two games or more and three in four won.
+  // The one award two players share: both partners get it, with the other named in theirs. The
+  // three best pairs are candidates, so if one partner has already taken a bigger award, the next
+  // pair can still have it.
+  const duo={};
+  H.forEach(g=>[[g.a,g.sa,g.sb],[g.b,g.sb,g.sa]].forEach(([s,f,o])=>{const d=duo[pk(s[0],s[1])]=duo[pk(s[0],s[1])]||{ids:[...s].sort(),g:0,w:0,d:0,pd:0};d.g++;if(f>o)d.w++;else if(f===o)d.d++;d.pd+=f-o;}));
+  Object.values(duo).filter(d=>d.g>=2&&(d.w+d.d/2)/d.g>=0.75).sort((x,y)=>(y.w+y.d/2)/y.g-(x.w+x.d/2)/x.g||y.w-x.w||y.pd-x.pd||x.ids.join().localeCompare(y.ids.join())).slice(0,3).forEach((d,j)=>{
+    const [x,y]=d.ids,txt=o=>d.w===d.g?`Won all ${d.g} games they played together with ${o}.`:`Won ${rec(d.w,d.d,d.g)} together with ${o}.`;
+    C.push({ids:[x,y],key:'dream',title:'Dream Team',score:74+d.w-j*2,why:{[x]:txt(y),[y]:txt(x)}});
+  });
   C.sort((x,y)=>y.score-x.score);
   const tp=new Set(),ta=new Set(),out={};
-  for(const c of C){if(tp.has(c.id)||ta.has(c.key))continue;tp.add(c.id);ta.add(c.key);out[c.id]=c;}
+  for(const c of C){
+    if(ta.has(c.key))continue;
+    if(c.ids){if(c.ids.some(id=>tp.has(id)))continue;c.ids.forEach(id=>{tp.add(id);out[id]={id,key:c.key,title:c.title,why:c.why[id]};});ta.add(c.key);continue;}
+    if(tp.has(c.id))continue;tp.add(c.id);ta.add(c.key);out[c.id]=c;
+  }
   pl.forEach(r=>{if(!out[r.id])out[r.id]={id:r.id,title:'The Regular',why:`${r.P} games played tonight.`};});
   return state.players.filter(p=>out[p.id]).map(p=>out[p.id]);
 }
@@ -1204,10 +1308,10 @@ function renderPairs(){
 function renderRoster(){
   const el=out('#roster');
   if(!editing){
-    el.innerHTML=`<p class="muted">Set each player's level and mark who's here. Changes re-plan the games after the one on court.</p>
+    el.innerHTML=`<p class="muted">Set each player's level, 1 to 5 with 5 the strongest, and mark who's here. Changes re-plan the games after the one on court.</p>
     <div class="plist">${state.players.map((p,i)=>`<div class="prow ${p.here?'':'away'}">
       <b class="pname">${p.id}</b>
-      <select class="lvlsel" id="lvl-${i}" data-lvl="${i}" aria-label="${p.id}'s level">${LEVELS.map((l,k)=>`<option value="${k+1}" ${(p.level||2)===k+1?'selected':''}>${l}</option>`).join('')}</select>
+      <select class="lvlsel" id="lvl-${i}" data-lvl="${i}" aria-label="${p.id}'s level">${LEVELS.map((l,k)=>`<option value="${k+1}" ${(p.level||3)===k+1?'selected':''}>${l}</option>`).join('')}</select>
       <button class="tog ${p.here?'on':''}" data-act="toggle" data-id="${p.id}" aria-pressed="${p.here}"><span class="st">${p.here?'Here':'Not here'}</span></button>
     </div>`).join('')}</div>
     <p class="note">${levelNote()}</p>
@@ -1261,7 +1365,7 @@ function saveRoster(){
   if(add){
     const st=buildStats(state.players,state.history),here=state.players.filter(p=>p.here);
     const minEff=here.length?Math.min(...here.map(p=>st.gp[p.id]+(p.offset||0))):0;
-    state.players.push({id:add,here:true,offset:minEff,level:2});
+    state.players.push({id:add,here:true,offset:minEff,level:3});
   }
   editing=false;editDraft=null;
   const changed=removed.length||add;
@@ -1307,15 +1411,15 @@ const minTarget=()=>state.history.length+(twoC()?state.courts.filter(Boolean).le
 // Don't promise every game is dead level: the planner allows a one-level gap freely and a
 // two-level gap now and then, which is what lets the rotation finish.
 function renderMatch(){
-  const r=R(),here=state.players.filter(p=>p.here),lv=here.map(p=>p.level||2);
+  const r=R(),here=state.players.filter(p=>p.here),lv=here.map(p=>p.level||3);
   const mixed=here.length>0&&Math.max(...lv)>Math.min(...lv),even=r.pairing==='even';
   out('#match').innerHTML=`
-  <div class="setcol"><div><b>What comes first</b><p class="muted">${even?'Even games: the two sides of each game add up to about the same level, give or take one.':'Mix everyone: every pair partners at least once, and everyone plays the same number of games.'}</p></div>${segHTML('pairing',[['mix','Mix everyone'],['even','Even games']],r.pairing,'What comes first',false,'pairing')}</div>
-  <p class="note">${!mixed?'Everyone here is at the same level, so this makes no difference tonight.':even?'No game will be badly one-sided, and a couple may still be a level apart. The price: a partnership or two can go unplayed, game counts can end up 2 apart, and the strongest players face each other more than they would otherwise.':'A few games will be uneven: once the two weakest players partner, whoever they face is stronger. The planner keeps those to a minimum.'}</p>
+  <div class="setcol"><div><b>What comes first</b><p class="muted">${even?'Even games: the two sides of each game add up to about the same level, give or take a level or two.':'Mix everyone: every pair partners at least once, and everyone plays the same number of games.'}</p></div>${segHTML('pairing',[['mix','Mix everyone'],['even','Even games']],r.pairing,'What comes first',false,'pairing')}</div>
+  <p class="note">${!mixed?'Everyone here is at the same level, so this makes no difference tonight.':even?'No game will be badly one-sided, though sides can still be a level or two apart. The price: a partnership or two can go unplayed, game counts can end up 2 apart, and the strongest players face each other more than they would otherwise.':'A few games will be uneven: once the two weakest players partner, whoever they face is stronger. The planner keeps those to a minimum.'}</p>
   <p class="note">Changing this re-plans the games after the one on court.</p>`;
 }
 // ---------- about ----------
-const CHAR_INFO=[['The Final Boss','Top of the standings'],['Giant Killer',"Beat the night's winner"],['Robbed by the Scoreboard','Won far more points than games'],['Ice in the Veins','Won games that went to deuce'],['On Fire','The longest winning streak, 3 or more'],['The Finisher',"Won the biggest share of their side's points personally"],['Points Machine','Scored the most points'],['The Wall','Conceded the fewest points a game'],['The Pendulum','Alternated wins and losses all night'],['Strong Finisher','A much better second half of the night'],['Out of the Blocks','A much better first half of the night'],['The Metronome','The steadiest margins'],['The Rollercoaster','The wildest swings between big wins and big losses'],['Iron Lungs','Played the most points'],['The First One On, The Last One Off','First or last on court tonight'],['The Social Butterfly, The Utility Player, The Workhorse, The Grafter, The Regular','When nothing else fits']];
+const CHAR_INFO=[['The Final Boss','Top of the standings'],['Giant Killer',"Beat the night's winner"],['Robbed by the Scoreboard','Won far more points than games'],['Ice in the Veins','Won games that went to deuce'],['On Fire','The longest winning streak, 3 or more'],['The Finisher',"Won the biggest share of their side's points personally"],['Points Machine','Scored the most points'],['The Wall','Conceded the fewest points a game'],['The Pendulum','Alternated wins and losses all night'],['Strong Finisher','A much better second half of the night'],['Out of the Blocks','A much better first half of the night'],['The Metronome','The steadiest margins'],['The Rollercoaster','The wildest swings between big wins and big losses'],['Iron Lungs','Played the most points'],['Kingmaker','Their partners won more with them than with anyone else'],['Dream Team','The pair with the best record together: both partners get it'],['Nemesis','Beat the same opponent the most times'],['Revenge','Lost to someone, then beat them later'],['Comeback Kid','Won a game from a third of the target down, like 5 down in a game to 15'],['Front Runner','Won games without ever being behind'],['Hot Streak','The longest run of points in a row, 5 or more'],['Underdog','Beat a side whose levels added up to 2 or more above theirs'],['Demolition','The biggest win of the night'],['Heartbreaker','Lost games by just 1 or 2 points'],['The First One On, The Last One Off','First or last on court tonight'],['The Social Butterfly, The Utility Player, The Workhorse, The Grafter, and a few more','When nothing else fits']];
 function renderAbout(){
   const n=state.players.filter(p=>p.here).length,G=gamesToPairAll(n);
   out('#aboutbody').innerHTML=`
@@ -1337,11 +1441,11 @@ function renderAbout(){
   <section><h2>One phone per court</h2>
     <p>In <a href="#setup">Setup</a> &gt; Live sharing, tap <b>Share this session</b> on one phone and join with the code on the other. Pick which court each phone scores. Every point shows up on both phones as it happens, and finished games land in everyone's results. If the signal drops, scoring carries on and catches up when it's back.</p></section>
   <section><h2>Levels</h2>
-    <p>Each player picks a level in Setup: Beginner, Intermediate, Advanced or Pro. It can be their own view or the group's, and it only needs to be right relative to whoever is playing that night.</p>
+    <p>Each player picks a level in Setup, from 1 to 5, with 5 the strongest. Everyone starts at 3. It can be their own view or the group's, and it only needs to be right relative to whoever is playing that night.</p>
     <p>Levels only decide who you play against. Games against the top level are shared out evenly, so the weakest player doesn't keep getting the strongest opponents, and the two sides of a game are matched so they add up to about the same level. If everyone is at the same level, this switches off. You can change a level at any time and the games after the one on court are re-planned.</p></section>
   <section><h2>Matchups</h2>
     <p><b>Mix everyone</b>, the default, keeps the full rotation: every pair partners at least once and everyone plays the same number of games. A few games end up uneven, because once the two weakest players partner, whoever they face is stronger. That one is unavoidable.</p>
-    <p><b>Even games</b> matches the two sides of every game instead. No game is badly one-sided, though a couple a night can still be a level apart — the planner allows that much so the rotation still finishes. The costs: a partnership or two can go unplayed, game counts can end up 2 apart, and the strongest players face each other more than they would otherwise. Pick it if close games matter more to your group than everyone mixing.</p>
+    <p><b>Even games</b> matches the two sides of every game instead. No game is badly one-sided, though sides can still be a level or two apart — the planner allows that much so the rotation still finishes. The costs: a partnership or two can go unplayed, game counts can end up 2 apart, and the strongest players face each other more than they would otherwise. Pick it if close games matter more to your group than everyone mixing.</p>
     <p>Both are in <a href="#setup">Setup</a>, and neither makes any difference if everyone is at the same level. Switching re-plans the games after the one on court, so you can change your mind a few games in.</p></section>
   <section><h2>Tonight's rules</h2><p>${rulesSentence()}</p></section>
   <section><h2>Reading the numbers</h2>
@@ -1354,7 +1458,7 @@ function renderAbout(){
       <dt>Deuce W–L</dt><dd>Your record in games that went to deuce.</dd>
     </dl></section>
   <section><h2>Awards</h2>
-    <p>Everyone gets one award from the night's results. Each award goes to one player only.</p>
+    <p>Everyone gets one award from the night's results. Each award goes to one player only, except Dream Team, which goes to both partners. Comeback Kid, Front Runner and Hot Streak need the order the points were won in, so they only count games scored since that started being saved.</p>
     <dl>${CHAR_INFO.map(([t,d])=>`<dt>${t}</dt><dd>${d}</dd>`).join('')}</dl></section>
   <section><h2>Your data</h2>
     <p>Everything stays in this browser on this phone. Nothing is uploaded unless you share a session live: then its names and scores are kept in the group's Firebase database under the join code until someone taps <b>End for everyone</b>. Clearing browser data or using a private window loses the copy on this phone, so use <b>Export to file</b> in Setup to keep a backup.</p>
@@ -1368,9 +1472,12 @@ function shareText(){
   const pl=Object.values(S).filter(r=>r.P);pl.forEach(r=>{r.wr=winRate(r);r.pw=r.pf/(r.pf+r.pa||1);r.pd=(r.pf-r.pa)/r.P;});
   pl.sort((x,y)=>y.wr-x.wr||y.pw-x.pw||y.pd-x.pd||x.id.localeCompare(y.id));
   const chars=archetypes();
-  const lines=[`Badminton Doubles · ${dayLabel()}`,`${H.length} game${H.length>1?'s':''} · ${rulesLine()}`,'','Standings'];
+  // game of the night: the closest game, the higher-scoring one if several are as close
+  const mg=g=>Math.abs(g.sa-g.sb),gi=H.reduce((b,g,i)=>mg(g)<mg(H[b])||(mg(g)===mg(H[b])&&g.sa+g.sb>H[b].sa+H[b].sb)?i:b,0),gn=H[gi];
+  const lines=[`🏸 Badminton Doubles · ${dayLabel()}`,`${H.length} game${H.length>1?'s':''}${twoC()?' on two courts':''} · ${rulesLine()}`,'','Standings'];
   pl.forEach((r,i)=>lines.push(`${i+1}. ${r.id}  ${rec(r.W,r.D,r.P)}  (${Math.round(r.pw*100)}% points won)`));
-  if(chars.length){lines.push('','Awards');chars.forEach(c=>lines.push(`${c.id}: ${c.title}`));}
+  if(chars.length){lines.push('','Awards');chars.forEach(c=>lines.push(`${c.id}, ${c.title}: ${c.why}`));}
+  if(H.length>1)lines.push('',`Game of the night: ${gn.a.join(' & ')} ${gn.sa}–${gn.sb} ${gn.b.join(' & ')} (game ${gi+1})`);
   return lines.join('\n');
 }
 function renderShare(){
@@ -1416,7 +1523,7 @@ function renderSession(){
     <div class="setrow"><p class="muted">${sync?'Sharing live: end the shared session in Live sharing before starting a new one.':'Clear all scores and start a new session. Players and game mode are kept.'}</p><button class="btn danger" id="reset" data-act="reset" ${sync?'disabled':''}>${resetArmed?'Tap again to clear':'Reset session'}</button></div>`;
 }
 let importing=false,importErr='',exportText='',exportNote='',pendingImport=null;
-function sessionData(){return {app:'thursday-doubles',v:5,date:state.date||ymd(sessionDay()),players:state.players.map(p=>({id:p.id,here:p.here,offset:p.offset||0,level:p.level||2})),history:state.history.map(({k,...g})=>g),target:state.target,rules:R()};}
+function sessionData(){return {app:'thursday-doubles',v:6,date:state.date||ymd(sessionDay()),players:state.players.map(p=>({id:p.id,here:p.here,offset:p.offset||0,level:p.level||2})),history:state.history.map(({k,...g})=>g),target:state.target,rules:R()};}
 function sessionText(){return JSON.stringify(sessionData());}
 // check a saved session; returns {err} or {d} without touching the current one
 function parseSession(txt){
@@ -1432,12 +1539,14 @@ function parseSession(txt){
 function importSession(txt){const r=parseSession(txt);if(r.err)return r.err;applySession(r.d);return '';}
 function applySession(d){
   const ids=d.players.map(p=>p.id);
-  const players=d.players.map(p=>({id:p.id,here:p.here!==false,offset:Math.max(0,+p.offset||0),level:[1,2,3,4].includes(p.level)?p.level:2}));
+  // a file from before levels ran 1-5 comes back with everyone at 3
+  const old=oldScale(d.rules),players=d.players.map(p=>({id:p.id,here:p.here!==false,offset:Math.max(0,+p.offset||0),level:!old&&LEVELS.includes(p.level)?p.level:3}));
   const history=d.history.map(g=>{const o={a:g.a.slice(),b:g.b.slice(),sa:g.sa,sb:g.sb,t:+g.t||0};
     if(Number.isInteger(g.to)&&g.to>=3&&g.to<=50)o.to=g.to;
     if(g.dz===false)o.dz=false;
     if(g.timed===true)o.timed=true;
     if(g.court===1||g.court===2)o.court=g.court;
+    if(okQ(g.q,g.sa,g.sb))o.q=g.q;
     if(g.cr&&typeof g.cr==='object'){const c={};for(const k in g.cr)if(ids.includes(k)&&Number.isInteger(g.cr[k])&&g.cr[k]>0)c[k]=g.cr[k];if(Object.keys(c).length)o.cr=c;}return o;});
   if(players.filter(p=>p.here).length<MIN_PLAYERS)players.forEach(p=>p.here=true);
   const target=Math.max(history.length,Number.isInteger(d.target)?Math.min(d.target,60):history.length);
@@ -1541,23 +1650,23 @@ function clean(x){
 }
 const str=x=>JSON.stringify(clean(x));
 // Firebase keys can't hold a dot, and names can, so credits travel as [name, points] pairs
-const histFb=g=>clean({a:g.a,b:g.b,sa:g.sa,sb:g.sb,t:g.t,to:g.to,dz:g.dz===false?false:null,timed:g.timed||null,court:g.court||null,cr:g.cr?Object.entries(g.cr):null});
-const histLocal=(k,e)=>{const g={a:e.a,b:e.b,sa:e.sa,sb:e.sb,t:e.t||0,k};if(e.to)g.to=e.to;if(e.dz===false)g.dz=false;if(e.timed)g.timed=true;if(e.court)g.court=e.court;if(Array.isArray(e.cr)&&e.cr.length)g.cr=Object.fromEntries(e.cr);return g;};
+const histFb=g=>clean({a:g.a,b:g.b,sa:g.sa,sb:g.sb,t:g.t,to:g.to,dz:g.dz===false?false:null,timed:g.timed||null,court:g.court||null,cr:g.cr?Object.entries(g.cr):null,q:g.q||null});
+const histLocal=(k,e)=>{const g={a:e.a,b:e.b,sa:e.sa,sb:e.sb,t:e.t||0,k};if(e.to)g.to=e.to;if(e.dz===false)g.dz=false;if(e.timed)g.timed=true;if(e.court)g.court=e.court;if(Array.isArray(e.cr)&&e.cr.length)g.cr=Object.fromEntries(e.cr);if(e.q)g.q=e.q;return g;};
 const courtFb=c=>c?clean({a:c.a,b:c.b,sa:c.sa,sb:c.sb,log:(c.log||[]).map(e=>({s:e.s,by:e.by||null})),start:c.start||null,at:c.at}):null;
 const courtLocal=c=>c&&Array.isArray(c.a)&&Array.isArray(c.b)?{a:c.a,b:c.b,sa:c.sa||0,sb:c.sb||0,log:(c.log||[]).map(e=>({s:e.s,by:e.by||null})),start:c.start||undefined,at:c.at||0}:null;
-const setupFb=s=>clean({players:s.players.map(p=>({id:p.id,here:p.here,offset:p.offset||0,level:p.level||2,rest:p.rest||null})),rules:s.rules,target:s.target,started:!!s.started,clockStart:s.clockStart||null,date:s.date||null});
+const setupFb=s=>clean({players:s.players.map(p=>({id:p.id,here:p.here,offset:p.offset||0,level:p.level||3,rest:p.rest||null})),rules:s.rules,target:s.target,started:!!s.started,clockStart:s.clockStart||null,date:s.date||null});
 // Anyone with the code can write to a session, so what comes back is checked like an imported file:
 // names must be valid player names (they end up in the page), games must name four different players
 // from the list, scores must be whole numbers. Anything else is dropped.
 function fromRemote(v){
   const su=v.setup||{},seen=new Set(),num=(x,lo,hi)=>Number.isInteger(x)&&x>=lo&&x<=hi;
   const players=(Array.isArray(su.players)?su.players:Object.values(su.players||{})).filter(p=>p&&typeof p.id==='string'&&NAME_RE.test(p.id)&&!seen.has(p.id)&&seen.add(p.id)).slice(0,MAX_PLAYERS)
-    .map(p=>{const o={id:p.id,here:p.here!==false,offset:num(p.offset,0,99)?p.offset:0,level:[1,2,3,4].includes(p.level)?p.level:2};if(p.rest===true)o.rest=true;return o;});
+    .map(p=>{const o={id:p.id,here:p.here!==false,offset:num(p.offset,0,99)?p.offset:0,level:!oldScale(su.rules)&&LEVELS.includes(p.level)?p.level:3};if(p.rest===true)o.rest=true;return o;});
   const ids=new Set(players.map(p=>p.id));
   const okGame=g=>g&&Array.isArray(g.a)&&Array.isArray(g.b)&&g.a.length===2&&g.b.length===2&&new Set([...g.a,...g.b]).size===4&&[...g.a,...g.b].every(x=>ids.has(x))&&num(g.sa,0,99)&&num(g.sb,0,99);
   const H=v.history||{},history=Object.keys(H).sort().map(k=>histLocal(k,H[k])).filter(okGame).map(g=>{
     if(g.cr){const c={};for(const k in g.cr)if(ids.has(k)&&num(g.cr[k],1,99))c[k]=g.cr[k];if(Object.keys(c).length)g.cr=c;else delete g.cr;}
-    if(!num(g.to,3,50))delete g.to;if(g.court!==1&&g.court!==2)delete g.court;g.t=+g.t||0;return g;});
+    if(!num(g.to,3,50))delete g.to;if(g.court!==1&&g.court!==2)delete g.court;if(!okQ(g.q,g.sa,g.sb))delete g.q;g.t=+g.t||0;return g;});
   const C=v.courts||{},court=x=>{const c=courtLocal(x);if(!okGame(c))return null;c.log=c.log.filter(e=>e.s==='a'||e.s==='b').map(e=>({s:e.s,by:ids.has(e.by)?e.by:null}));c.at=+c.at||0;if(c.start)c.start=+c.start||undefined;return c;};
   return {players,history,courts:[court(C.c0),court(C.c1)],target:num(su.target,0,999)?su.target:history.length,rules:sanitizeRules(su.rules),started:!!su.started,clockStart:+su.clockStart||null,date:typeof su.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(su.date)?su.date:undefined};
 }
@@ -1821,7 +1930,9 @@ document.addEventListener('click',e=>{
     const g=t.g,cur=t.cur,{sa,sb}=cur;
     if(!validScore(sa,sb,cur)){toast(`Not a final score yet. ${rulesSentence()}`);return;}
     const cr=credits(cur.log),r=R(),timed=!regularWin(sa,sb);
-    state.history.push(Object.assign({a:g.a,b:g.b,sa,sb,t:Date.now(),to:r.target},r.deuce==='none'?{dz:false}:{},timed?{timed:true}:{},Object.keys(cr).length?{cr}:{},t.i!==null?{court:t.i+1}:{}));
+    // q is the order the points were won in, one letter per point ('a' or 'b'): the point-by-point awards read it
+    const q=(cur.log||[]).map(e=>e.s).join('');
+    state.history.push(Object.assign({a:g.a,b:g.b,sa,sb,t:Date.now(),to:r.target},r.deuce==='none'?{dz:false}:{},timed?{timed:true}:{},Object.keys(cr).length?{cr}:{},t.i!==null?{court:t.i+1}:{},okQ(q,sa,sb)?{q}:{}));
     swapMode=false;
     // two courts: the next game goes straight onto the court that just finished
     if(twoC()){state.courts[t.i]=null;fillCourts();}
@@ -1844,7 +1955,10 @@ document.addEventListener('click',e=>{
       if(o&&[...o.a,...o.b].some(id=>last.a.includes(id)||last.b.includes(id))){toast(`Someone from game ${n} is now on Court ${2-ci}, so it can't come back.`);return;}
     }
     const g=state.history.pop();
-    const log=[];for(const s of ['a','b']){let n=g['s'+s];for(const id of g[s]){const c=(g.cr&&g.cr[id])||0;for(let i=0;i<c;i++){log.push({s,by:id});n--;}}for(let i=0;i<n;i++)log.push({s,by:null});}
+    // rebuild the point log: in the order the points were won when that was saved, with each player's credited points
+    const left={...(g.cr||{})},log=[];
+    if(okQ(g.q,g.sa,g.sb))for(const s of g.q){const by=g[s].find(id=>left[id]>0)||null;if(by)left[by]--;log.push({s,by});}
+    else for(const s of ['a','b']){let n=g['s'+s];for(const id of g[s]){const c=(g.cr&&g.cr[id])||0;for(let i=0;i<c;i++){log.push({s,by:id});n--;}}for(let i=0;i<n;i++)log.push({s,by:null});}
     const back={sa:g.sa,sb:g.sb,log};
     if(g.timed&&R().limit)back.start=Date.now()-R().limit*60000;
     if(ci!==null){state.courts[ci]=Object.assign({a:g.a,b:g.b,at:(state.courts[ci]||{}).at||Date.now()},back);state.plan=plan2();viewCourt=ci;}
@@ -1967,8 +2081,8 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   const t=e.target;if(!t||!t.dataset||t.dataset.lvl===undefined)return;
-  const p=state.players[+t.dataset.lvl],v=+t.value;if(!p||![1,2,3,4].includes(v))return;
-  p.level=v;replan(`${p.id} is now ${LEVELS[v-1]}. Games after this one are re-planned.`);
+  const p=state.players[+t.dataset.lvl],v=+t.value;if(!p||!LEVELS.includes(v))return;
+  p.level=v;replan(`${p.id} is now level ${v}. Games after this one are re-planned.`);
 });
 document.addEventListener('change',e=>{
   const inp=e.target;if(!inp||inp.id!=='importfile'||!inp.files||!inp.files[0])return;
@@ -2018,6 +2132,8 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 function start(data){
   state=(data&&data.key===KEY&&data.state)||load()||initial();
   if(!state.courts)state.courts=[null,null];
+  // saved before levels ran 1-5: everyone back to 3, and the games after the one on court re-planned
+  if(oldScale(state.rules)){state.players.forEach(p=>p.level=3);state.rules=sanitizeRules(state.rules);replan();}
   // carry on sharing live after a reload
   try{const s=JSON.parse(localStorage.getItem(SHARE_KEY)||'null');if(s&&s.code&&shareReady())setTimeout(()=>startSharing(s.code,false),0);}catch(e){}
   render();route();
