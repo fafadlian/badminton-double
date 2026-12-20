@@ -1,6 +1,7 @@
 // Checks the end-of-night awards over thousands of simulated nights, 4 to 20 players:
 // everyone who played gets exactly one award, no title is given twice (Dream Team goes to exactly
-// one pair, who partnered), at most one 'The Regular', and no award text shows undefined or NaN.
+// one pair, who partnered), at most one 'The Regular', no award text shows undefined or NaN, and
+// every award has its line saying what the title means.
 // Games are random foursomes with points played one by one (so point order and credits are saved
 // like the app saves them), and some nights have no point order, like games saved before it was.
 // Run: node tests/awards-check.mjs [nights]
@@ -13,7 +14,7 @@ const env = `const document={querySelector:()=>(${el})(),querySelectorAll:()=>[]
 const window={addEventListener(){}};const localStorage={getItem(){return null},setItem(){},removeItem(){}};
 const navigator={};const location={hash:'',protocol:'http:',hostname:'x'};const history={pushState(){},replaceState(){}};const setInterval=()=>0;`;
 const X = {};
-new Function('X', env + body + ';X.archetypes=archetypes;X.shareText=shareText;X.set=s=>{state=s};X.rules=sanitizeRules;')(X);
+new Function('X', env + body + ';X.archetypes=archetypes;X.shareText=shareText;X.tags=TAGS;X.set=s=>{state=s};X.rules=sanitizeRules;')(X);
 
 const NAMES = 'Ana Ben Cal Dee Eli Fay Gus Hal Ivy Jon Kat Leo Mia Ned Ola Pip Quin Ray Sam Tia'.split(' ');
 let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -49,6 +50,7 @@ for (let night = 0; night < nights; night++) {
     else if (who.length > 1) fails.push(`${where}: ${t} given ${who.length} times`);
   }
   for (const c of list) if (/undefined|NaN|null/.test(c.why || '')) fails.push(`${where}: ${c.title} reads "${c.why}"`);
+  for (const c of list) if (!X.tags[c.key]) fails.push(`${where}: ${c.title} has no line saying what it means (TAGS.${c.key})`);
   const txt = X.shareText(); if (!txt || /undefined|NaN/.test(txt)) fails.push(`${where}: the group chat recap is broken`);
 }
 console.log(`${nights} nights, 4-20 players. Nights with each award:`);

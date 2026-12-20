@@ -278,6 +278,7 @@ a.eyebrow:focus-visible{outline:3px solid var(--accent);outline-offset:2px;borde
 .chars li{display:grid;grid-template-columns:4.2rem minmax(0,1fr);gap:2px 12px;padding:12px 0;border-bottom:1px solid var(--line);align-items:baseline}
 .cn{font-weight:600}
 .ct{font-family:var(--font-display);font-weight:700;font-size:1.45rem;text-transform:uppercase;letter-spacing:.03em;line-height:1.1;color:var(--lead);text-wrap:balance}
+.ctag{margin:2px 0 0;font-style:italic;font-weight:500}
 .cw{margin:2px 0 0;color:var(--muted);font-size:.92rem}
 /* stats */
 .sub{font-family:var(--font-display);font-size:.95rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:8px 0 0;font-weight:600}
@@ -1097,11 +1098,11 @@ function archetypes(){
     const rp=rallyPos(r.id);if(rp<=1)add(r.id,'lungs','Iron Lungs',55-rp*8,`Played ${r.pf+r.pa} points, ${rp===0?'more than anyone':'nearly the most of anyone'}.`);
     const wp=wallPos(r.id);if(wp<=2)add(r.id,'wall','The Wall',68-wp*8,`Gave away just ${(r.pa/r.P).toFixed(1)} points a game.`);
     if(G.length>=4&&G.every(x=>x.m!==0)&&G.every((x,i)=>i===0||x.win!==G[i-1].win))add(r.id,'pend','The Pendulum',72,`${G.map(x=>x.win?'W':'L').join(' ')}. Never the same result twice in a row.`);
-    // The Finisher: won most of the points tapped to a player on their side, 60% or more over 3+
+    // The Carry (was The Finisher, too close to Strong Finisher): won most of the points tapped to a player on their side, 60% or more over 3+
     // games and 10+ points. It used to go to the top two by share with no floor, counting untapped
     // points too, so "won 38% of their side's points" took it, scored above most awards.
     {const crSide=G.reduce((s,x)=>{const g=H[x.i];return g.cr?s+(g.cr[r.id]||0)+(g.cr[x.mate]||0):s;},0),sh=crSide?r.crt/crSide:0;
-     if(r.crG>=3&&r.crt>=10&&sh>=0.6)add(r.id,'finisher','The Finisher',60+(sh-0.6)*50,`Won ${r.crt} points personally: ${pc(sh)} of the points tapped to a player on their side.`);}
+     if(r.crG>=3&&r.crt>=10&&sh>=0.6)add(r.id,'carry','The Carry',60+(sh-0.6)*50,`Won ${r.crt} points personally: ${pc(sh)} of the points tapped to a player on their side.`);}
     if(r.P>=4){
       const c=calmPos(r.id);if(c<=1)add(r.id,'metro','The Metronome',58-c*8,`Every game decided by ${Math.max(...G.map(x=>Math.abs(x.m)))} points or fewer.`);
       const w=wildPos(r.id),hi=Math.max(...G.map(x=>x.m)),lo=Math.min(...G.map(x=>x.m));
@@ -1206,12 +1207,25 @@ function archetypes(){
     if(c.ids){if(c.ids.some(id=>tp.has(id)))continue;c.ids.forEach(id=>{tp.add(id);out[id]={id,key:c.key,title:c.title,why:c.why[id]};});ta.add(c.key);continue;}
     if(tp.has(c.id))continue;tp.add(c.id);ta.add(c.key);out[c.id]=c;
   }
-  pl.forEach(r=>{if(!out[r.id])out[r.id]={id:r.id,title:'The Regular',why:`${r.P} games played tonight.`};});
+  pl.forEach(r=>{if(!out[r.id])out[r.id]={id:r.id,key:'regular',title:'The Regular',why:`${r.P} games played tonight.`};});
   return state.players.filter(p=>out[p.id]).map(p=>out[p.id]);
 }
+// What each title means, in a line: shown between the title and the reason it was earned
+const TAGS={boss:'Everyone else was just a level to get through.',giant:'Took down the biggest name of the night.',
+  robbed:'Played better than the results say.',ice:'The calmest head in the room when it went to deuce.',fire:'Once they started winning, they couldn\'t stop.',
+  carry:'Put their partner on their back and carried the side.',pts:'Kept the scoreboard ticking all night.',lungs:'Never seemed to leave the court.',
+  wall:'Nothing got past them.',pend:'Win one, lose one, all night long.',metro:'Close games, every single time.',coaster:'Big wins, big losses, never dull.',
+  finish:'Saved their best for last.',blocks:'Came out of the warm-up flying.',king:'Made every partner look good.',dream:'Two players, one brain.',
+  nemesis:'Had one opponent\'s number all night.',revenge:'Never forgets a defeat.',comeback:'Never out of it, however far behind.',
+  front:'Got in front and stayed there.',run:'Once they got going, nobody could stop them.',underdog:'Beat the odds and a stronger side.',
+  demo:'Less a game than a demolition job.',heart:'So close, so often.',social:'Happy to play with anyone.',opener:'First on court, racket ready.',
+  closer:'Still going when the night wound down.',utility:'Took on whoever stood across the net.',workhorse:'Played every rally like it mattered.',
+  grafter:'Turned up, played hard, no fuss.',collector:'Every point counts, and they counted plenty.',steady:'Quietly won their share of the rallies.',
+  team:'Found their best partner tonight.',spar:'Saw a lot of one face across the net.',early:'Got the night started.',owl:'Played on into the late games.',
+  courtreg:'Made one court their home.',regular:'Part of the furniture.'};
 function renderChars(){
   const list=archetypes();
-  out('#chars').innerHTML=list.length?`<ul class="chars">${list.map(c=>`<li><span class="cn">${c.id}</span><div><div class="ct">${c.title}</div><p class="cw">${c.why}</p></div></li>`).join('')}</ul>
+  out('#chars').innerHTML=list.length?`<ul class="chars">${list.map(c=>`<li><span class="cn">${c.id}</span><div><div class="ct">${c.title}</div>${TAGS[c.key]?`<p class="ctag">${TAGS[c.key]}</p>`:''}<p class="cw">${c.why}</p></div></li>`).join('')}</ul>
   <p class="note">Earned from tonight's results, one award each. They update as games are added.</p>`:'<p class="muted">Everyone gets an award after a couple of games.</p>';
 }
 function renderStats(){
@@ -1423,7 +1437,7 @@ function renderMatch(){
   <p class="note">Changing this re-plans the games after the one on court.</p>`;
 }
 // ---------- about ----------
-const CHAR_INFO=[['The Final Boss','Top of the standings'],['Giant Killer',"Beat the night's winner"],['Robbed by the Scoreboard','Won far more points than games'],['Ice in the Veins','Won games that went to deuce'],['On Fire','The longest winning streak, 3 or more'],['The Finisher',"Won most of the points tapped to a player on their side, 60% or more"],['Points Machine','Scored the most points'],['The Wall','Conceded the fewest points a game'],['The Pendulum','Alternated wins and losses all night'],['Strong Finisher','A much better second half of the night'],['Out of the Blocks','A much better first half of the night'],['The Metronome','The steadiest margins'],['The Rollercoaster','The wildest swings between big wins and big losses'],['Iron Lungs','Played the most points'],['Kingmaker','Their partners won more with them than with anyone else'],['Dream Team','The pair with the best record together: both partners get it'],['Nemesis','Beat the same opponent the most times'],['Revenge','Lost to someone, then beat them later'],['Comeback Kid','Won a game from a third of the target down, like 5 down in a game to 15'],['Front Runner','Won games without ever being behind'],['Hot Streak','The longest run of points in a row, 5 or more'],['Underdog','Beat a side whose levels added up to 2 or more above theirs'],['Demolition','The biggest win of the night'],['Heartbreaker','Lost games by just 1 or 2 points'],['The First One On, The Last One Off','First or last on court tonight'],['The Social Butterfly, The Utility Player, The Workhorse, The Grafter, and a few more','When nothing else fits']];
+const CHAR_INFO=[['The Final Boss','Top of the standings'],['Giant Killer',"Beat the night's winner"],['Robbed by the Scoreboard','Won far more points than games'],['Ice in the Veins','Won games that went to deuce'],['On Fire','The longest winning streak, 3 or more'],['The Carry',"Won most of the points tapped to a player on their side, 60% or more"],['Points Machine','Scored the most points'],['The Wall','Conceded the fewest points a game'],['The Pendulum','Alternated wins and losses all night'],['Strong Finisher','A much better second half of the night'],['Out of the Blocks','A much better first half of the night'],['The Metronome','The steadiest margins'],['The Rollercoaster','The wildest swings between big wins and big losses'],['Iron Lungs','Played the most points'],['Kingmaker','Their partners won more with them than with anyone else'],['Dream Team','The pair with the best record together: both partners get it'],['Nemesis','Beat the same opponent the most times'],['Revenge','Lost to someone, then beat them later'],['Comeback Kid','Won a game from a third of the target down, like 5 down in a game to 15'],['Front Runner','Won games without ever being behind'],['Hot Streak','The longest run of points in a row, 5 or more'],['Underdog','Beat a side whose levels added up to 2 or more above theirs'],['Demolition','The biggest win of the night'],['Heartbreaker','Lost games by just 1 or 2 points'],['The First One On, The Last One Off','First or last on court tonight'],['The Social Butterfly, The Utility Player, The Workhorse, The Grafter, and a few more','When nothing else fits']];
 function renderAbout(){
   const n=state.players.filter(p=>p.here).length,G=gamesToPairAll(n);
   out('#aboutbody').innerHTML=`

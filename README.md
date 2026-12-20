@@ -180,7 +180,7 @@ With 6 or 7 players the planner avoids anyone sitting out two games in a row. Wi
 
 ## Awards
 
-Each award comes from a rule about the night's results, not from AI, so it works offline. The app gives each player their strongest award, and no two players share one, except **Dream Team**, which goes to both partners. On a quiet night the fallbacks at the bottom of the table fill the gaps, so everyone still ends up with a title of their own, even with 20 players.
+Each award comes from a rule about the night's results, not from AI, so it works offline. Results shows each one as the title, a line about what it means ("Put their partner on their back and carried the side."), and the facts that earned it. The app gives each player their strongest award, and no two players share one, except **Dream Team**, which goes to both partners. On a quiet night the fallbacks at the bottom of the table fill the gaps, so everyone still ends up with a title of their own, even with 20 players.
 
 Comeback Kid, Front Runner and Hot Streak read the order the points were won in. The app saves that with every game now; games saved before it did don't count for them.
 
@@ -191,7 +191,7 @@ Comeback Kid, Front Runner and Hot Streak read the order the points were won in.
 | Robbed by the Scoreboard | Winning far more points than games |
 | Ice in the Veins | Winning games that went to deuce |
 | On Fire | The longest winning streak (3 or more) |
-| The Finisher | Winning most of their side's points personally: 60% or more of the points tapped to a player on their side, over 3+ games (needs tap-to-credit scoring) |
+| The Carry | Winning most of their side's points personally: 60% or more of the points tapped to a player on their side, over 3+ games (needs tap-to-credit scoring) |
 | Points Machine | The most points scored |
 | The Wall | The fewest points conceded per game |
 | The Pendulum | Alternating wins and losses all night |
