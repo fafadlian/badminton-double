@@ -1494,7 +1494,7 @@ function shareText(){
   const mg=g=>Math.abs(g.sa-g.sb),gi=H.reduce((b,g,i)=>mg(g)<mg(H[b])||(mg(g)===mg(H[b])&&g.sa+g.sb>H[b].sa+H[b].sb)?i:b,0),gn=H[gi];
   const lines=[`🏸 Badminton Doubles · ${dayLabel()}`,`${H.length} game${H.length>1?'s':''}${twoC()?' on two courts':''} · ${rulesLine()}`,'','Standings'];
   pl.forEach((r,i)=>lines.push(`${i+1}. ${r.id}  ${rec(r.W,r.D,r.P)}  (${Math.round(r.pw*100)}% points won)`));
-  if(chars.length){lines.push('','Awards');chars.forEach(c=>lines.push(`${c.id}, ${c.title}: ${c.why}`));}
+  if(chars.length){lines.push('','Awards');chars.forEach(c=>lines.push(`${c.id}, ${c.title}: ${TAGS[c.key]?`“${TAGS[c.key]}” `:''}${c.why}`));}
   if(H.length>1)lines.push('',`Game of the night: ${gn.a.join(' & ')} ${gn.sa}–${gn.sb} ${gn.b.join(' & ')} (game ${gi+1})`);
   return lines.join('\n');
 }
