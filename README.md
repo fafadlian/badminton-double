@@ -191,7 +191,7 @@ Comeback Kid, Front Runner and Hot Streak read the order the points were won in.
 | Robbed by the Scoreboard | Winning far more points than games |
 | Ice in the Veins | Winning games that went to deuce |
 | On Fire | The longest winning streak (3 or more) |
-| The Finisher | The biggest share of their side's points personally (needs tap-to-credit scoring) |
+| The Finisher | Winning most of their side's points personally: 60% or more of the points tapped to a player on their side, over 3+ games (needs tap-to-credit scoring) |
 | Points Machine | The most points scored |
 | The Wall | The fewest points conceded per game |
 | The Pendulum | Alternating wins and losses all night |

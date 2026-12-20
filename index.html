@@ -1058,7 +1058,6 @@ function archetypes(){
   const ptsPos=posBy(pl,r=>r.pf,true),rallyPos=posBy(pl,r=>r.pf+r.pa,true),wallPos=posBy(pl,r=>r.pa/r.P,false);
   const four=pl.filter(r=>r.P>=4),sdOf={};four.forEach(r=>sdOf[r.id]=sd(R[r.id].map(x=>x.m)));
   const calmPos=posBy(four,r=>sdOf[r.id],false),wildPos=posBy(four,r=>sdOf[r.id],true);
-  const finPos=posBy(pl.filter(r=>r.crG>=2&&r.crt>0),r=>r.crs,true);
   const maxStreak=Math.max(...pl.map(r=>r.bestStreak)),streakers=pl.filter(r=>r.bestStreak===maxStreak).length;
   const mg=g=>Math.abs(g.sa-g.sb);
   const closestI=H.reduce((b,g,i)=>mg(g)<mg(H[b])||(mg(g)===mg(H[b])&&g.sa+g.sb>H[b].sa+H[b].sb)?i:b,0);
@@ -1098,7 +1097,11 @@ function archetypes(){
     const rp=rallyPos(r.id);if(rp<=1)add(r.id,'lungs','Iron Lungs',55-rp*8,`Played ${r.pf+r.pa} points, ${rp===0?'more than anyone':'nearly the most of anyone'}.`);
     const wp=wallPos(r.id);if(wp<=2)add(r.id,'wall','The Wall',68-wp*8,`Gave away just ${(r.pa/r.P).toFixed(1)} points a game.`);
     if(G.length>=4&&G.every(x=>x.m!==0)&&G.every((x,i)=>i===0||x.win!==G[i-1].win))add(r.id,'pend','The Pendulum',72,`${G.map(x=>x.win?'W':'L').join(' ')}. Never the same result twice in a row.`);
-    if(r.crG>=2&&r.crt>0){const fp=finPos(r.id);if(fp<=1)add(r.id,'finisher','The Finisher',76-fp*8,`Won ${Math.round(r.crs*100)}% of their side's points personally.`);}
+    // The Finisher: won most of the points tapped to a player on their side, 60% or more over 3+
+    // games and 10+ points. It used to go to the top two by share with no floor, counting untapped
+    // points too, so "won 38% of their side's points" took it, scored above most awards.
+    {const crSide=G.reduce((s,x)=>{const g=H[x.i];return g.cr?s+(g.cr[r.id]||0)+(g.cr[x.mate]||0):s;},0),sh=crSide?r.crt/crSide:0;
+     if(r.crG>=3&&r.crt>=10&&sh>=0.6)add(r.id,'finisher','The Finisher',60+(sh-0.6)*50,`Won ${r.crt} points personally: ${pc(sh)} of the points tapped to a player on their side.`);}
     if(r.P>=4){
       const c=calmPos(r.id);if(c<=1)add(r.id,'metro','The Metronome',58-c*8,`Every game decided by ${Math.max(...G.map(x=>Math.abs(x.m)))} points or fewer.`);
       const w=wildPos(r.id),hi=Math.max(...G.map(x=>x.m)),lo=Math.min(...G.map(x=>x.m));
@@ -1420,7 +1423,7 @@ function renderMatch(){
   <p class="note">Changing this re-plans the games after the one on court.</p>`;
 }
 // ---------- about ----------
-const CHAR_INFO=[['The Final Boss','Top of the standings'],['Giant Killer',"Beat the night's winner"],['Robbed by the Scoreboard','Won far more points than games'],['Ice in the Veins','Won games that went to deuce'],['On Fire','The longest winning streak, 3 or more'],['The Finisher',"Won the biggest share of their side's points personally"],['Points Machine','Scored the most points'],['The Wall','Conceded the fewest points a game'],['The Pendulum','Alternated wins and losses all night'],['Strong Finisher','A much better second half of the night'],['Out of the Blocks','A much better first half of the night'],['The Metronome','The steadiest margins'],['The Rollercoaster','The wildest swings between big wins and big losses'],['Iron Lungs','Played the most points'],['Kingmaker','Their partners won more with them than with anyone else'],['Dream Team','The pair with the best record together: both partners get it'],['Nemesis','Beat the same opponent the most times'],['Revenge','Lost to someone, then beat them later'],['Comeback Kid','Won a game from a third of the target down, like 5 down in a game to 15'],['Front Runner','Won games without ever being behind'],['Hot Streak','The longest run of points in a row, 5 or more'],['Underdog','Beat a side whose levels added up to 2 or more above theirs'],['Demolition','The biggest win of the night'],['Heartbreaker','Lost games by just 1 or 2 points'],['The First One On, The Last One Off','First or last on court tonight'],['The Social Butterfly, The Utility Player, The Workhorse, The Grafter, and a few more','When nothing else fits']];
+const CHAR_INFO=[['The Final Boss','Top of the standings'],['Giant Killer',"Beat the night's winner"],['Robbed by the Scoreboard','Won far more points than games'],['Ice in the Veins','Won games that went to deuce'],['On Fire','The longest winning streak, 3 or more'],['The Finisher',"Won most of the points tapped to a player on their side, 60% or more"],['Points Machine','Scored the most points'],['The Wall','Conceded the fewest points a game'],['The Pendulum','Alternated wins and losses all night'],['Strong Finisher','A much better second half of the night'],['Out of the Blocks','A much better first half of the night'],['The Metronome','The steadiest margins'],['The Rollercoaster','The wildest swings between big wins and big losses'],['Iron Lungs','Played the most points'],['Kingmaker','Their partners won more with them than with anyone else'],['Dream Team','The pair with the best record together: both partners get it'],['Nemesis','Beat the same opponent the most times'],['Revenge','Lost to someone, then beat them later'],['Comeback Kid','Won a game from a third of the target down, like 5 down in a game to 15'],['Front Runner','Won games without ever being behind'],['Hot Streak','The longest run of points in a row, 5 or more'],['Underdog','Beat a side whose levels added up to 2 or more above theirs'],['Demolition','The biggest win of the night'],['Heartbreaker','Lost games by just 1 or 2 points'],['The First One On, The Last One Off','First or last on court tonight'],['The Social Butterfly, The Utility Player, The Workhorse, The Grafter, and a few more','When nothing else fits']];
 function renderAbout(){
   const n=state.players.filter(p=>p.here).length,G=gamesToPairAll(n);
   out('#aboutbody').innerHTML=`
