@@ -9,9 +9,9 @@ const start = script.indexOf('function mulberry32');
 const end = script.indexOf('// ---------- state');
 if (start < 0 || end < 0) { console.error('Could not find the planner section in index.html'); process.exit(1); }
 const X = {};
-new Function('X', script.slice(start, end) + ';X.planGames=planGames;X.buildStats=buildStats;X.pk=pk;')(X);
+new Function('X', script.slice(start, end) + ';X.planGames=planGames;X.planTwoCourts=planTwoCourts;X.twoCourtHorizon=twoCourtHorizon;X.buildStats=buildStats;X.pk=pk;X.mulberry32=mulberry32;')(X);
 
-const NAMES = ['Ana', 'Ben', 'Cal', 'Dee', 'Eli', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jon'];
+const NAMES = ['Ana', 'Ben', 'Cal', 'Dee', 'Eli', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jon', 'Kat', 'Leo', 'Mia', 'Ned', 'Ola', 'Pip', 'Quin', 'Ray', 'Sam', 'Tia'];
 const gamesToPairAll = n => Math.ceil(n * (n - 1) / 4);
 let failures = 0;
 const check = (ok, msg) => { if (!ok) { failures++; console.log('  FAIL ' + msg); } };
@@ -143,6 +143,101 @@ for (const n of [6, 8, 10]) {
   const a = JSON.stringify(X.planGames(players, [], count, { even: true }));
   const b = JSON.stringify(X.planGames(players, [], count));
   check(a === b, `${n} players, no levels: the pairing mode changed the plan`);
+}
+
+// ---------- two courts ----------
+// A simulated night: each game lasts 8-16 minutes at random (seeded), so the courts drift out of
+// step. Whenever a court frees up, the app re-plans from what has happened and puts the first
+// planned game on it, which is what this does, looking as far ahead as the app does.
+function night(n, target, levels = {}, even = false, seed = 1) {
+  const players = NAMES.slice(0, n).map(id => ({ id, here: true, offset: 0, level: levels[id] || 2 }));
+  const rnd = X.mulberry32(seed), opts = even ? { even: true } : {};
+  const courts = [null, null], ends = [0, 0], history = [];
+  let t = 0, maxMs = 0, clash = 0, waitTwice = 0, worstWait = 0;
+  const wait = Object.fromEntries(players.map(p => [p.id, 0]));
+  const fill = () => {
+    for (let i = 0; i < 2; i++) {
+      if (courts[i]) continue;
+      const left = target - history.length - courts.filter(Boolean).length;
+      if (left <= 0) return;
+      const t0 = Date.now();
+      const plan = X.planTwoCourts(players, history, courts, Math.min(left, X.twoCourtHorizon(n)), opts);
+      maxMs = Math.max(maxMs, Date.now() - t0);
+      if (!plan.length) continue;
+      const o = courts[1 - i], g = plan[0];
+      if (o && [...o.a, ...o.b].some(x => g.a.includes(x) || g.b.includes(x))) clash++;
+      courts[i] = { a: g.a, b: g.b, at: t + i / 1000 };
+      ends[i] = t + 8 + rnd() * 8;
+      // at each game start, count who is still waiting and for how many starts in a row
+      const on = new Set(courts.filter(Boolean).flatMap(c => [...c.a, ...c.b]));
+      for (const p of players) {
+        if (on.has(p.id)) { wait[p.id] = 0; continue; }
+        if (++wait[p.id] >= 2) waitTwice++;
+        worstWait = Math.max(worstWait, wait[p.id]);
+      }
+    }
+  };
+  fill();
+  while (history.length < target) {
+    const live = [0, 1].filter(i => courts[i]);
+    if (!live.length) break;
+    const i = live.reduce((a, b) => ends[a] <= ends[b] ? a : b);
+    t = ends[i];
+    history.push({ a: courts[i].a, b: courts[i].b, court: i + 1 });
+    courts[i] = null;
+    fill();
+  }
+  return { history, maxMs, clash, waitTwice, worstWait, players };
+}
+function runTwo(label, n, target, levels = {}, even = false, seed = 1) {
+  const r = night(n, target, levels, even, seed), again = night(n, target, levels, even, seed);
+  const a = analyse(r.players, r.history);
+  console.log(`${label}: ${r.history.length} games, unpaired ${a.unpaired}/${a.pairs}, partnered at most ${a.maxPair}x, games each ${Math.min(...a.games)}-${Math.max(...a.games)}, longest wait ${r.worstWait} starts, slowest re-plan ${r.maxMs}ms` +
+    (a.top > a.low ? `, uneven sides ${a.uneven} (lopsided ${a.lop})` : ''));
+  check(r.history.length === target, `${label}: played ${r.history.length} games, expected ${target}`);
+  check(r.clash === 0, `${label}: ${r.clash} games used someone still playing on the other court`);
+  check(JSON.stringify(r.history) === JSON.stringify(again.history), `${label}: same night gave different games`);
+  // Courts finish at different times, so a run of short games on one court can put its players a
+  // game ahead. Two apart is the most allowed.
+  check(Math.max(...a.games) - Math.min(...a.games) <= 2, `${label}: game counts differ by more than 2`);
+  // With 4 players starting each game and 8 on court, a player waits about (n-8)/4 starts between
+  // games. Nobody should wait much longer than that.
+  const waitCap = Math.max(2, Math.ceil(n / 4) - 1);
+  check(r.worstWait <= waitCap, `${label}: someone waited ${r.worstWait} game starts in a row, more than ${waitCap}`);
+  // Each court that frees up can only take players who aren't on the other one, so the rotation
+  // has less room than on one court: with 9-11 players a few pairs can miss out.
+  const roomForAll = target * 2 >= a.pairs;
+  if (roomForAll) check(a.unpaired <= 4, `${label}: ${a.unpaired} partnerships never happen`);
+  else check(a.maxPair <= 2, `${label}: a pair partners ${a.maxPair} times while ${a.unpaired} pairs never do`);
+  // Same promises as one court: 'even' never has a game three levels apart, 'mix' only rarely.
+  if (a.top > a.low) {
+    if (even) check(a.lop === 0, `${label}: ${a.lop} lopsided games (sides three levels apart)`);
+    else check(a.lop <= Math.ceil(target / 10), `${label}: ${a.lop} lopsided games (sides three levels apart) in ${target}`);
+  }
+  check(r.maxMs < 1500, `${label}: a re-plan took ${r.maxMs}ms, too slow for a phone`);
+  return a;
+}
+console.log('Two courts');
+for (const [n, target] of [[9, 18], [10, 23], [11, 28], [12, 33], [12, 20], [14, 22], [16, 24], [20, 24]])
+  for (const seed of [1, 2, 3]) runTwo(`${n} players, ${target} games, night ${seed}`, n, target, {}, false, seed);
+console.log('Two courts with levels');
+const MIXES2 = [
+  ['10 players, one Advanced, one Beginner', 10, 23, { Ana: 3, Jon: 1 }],
+  ['12 players, a Pro, two Advanced, three Beginners', 12, 24, { Ana: 4, Ben: 3, Cal: 3, Jon: 1, Kat: 1, Leo: 1 }],
+  ['16 players, two Advanced, four Beginners', 16, 24, { Ana: 3, Ben: 3, Mia: 1, Ned: 1, Ola: 1, Pip: 1 }],
+  ['12 players, a Pro and two Beginners, 30 games', 12, 30, { Ana: 4, Ben: 1, Cal: 1 }],
+];
+for (const [label, n, target, levels] of MIXES2) {
+  runTwo(label, n, target, levels, false);
+  runTwo(label + ', even games', n, target, levels, true);
+}
+console.log('Two courts never change one-court plans');
+{
+  // planGames without courts:2 must ignore everything two-court; the one-court checks above cover
+  // that, and this makes sure the two-court entry point does not leak into a plain call.
+  const players = NAMES.slice(0, 8).map(id => ({ id, here: true, offset: 0, level: 2 }));
+  const a = JSON.stringify(X.planGames(players, [], 14)), b = JSON.stringify(X.planGames(players, [], 14, { onCourt: ['Ana'] }));
+  check(a === b, 'onCourt without courts:2 changed a one-court plan');
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

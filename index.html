@@ -387,8 +387,15 @@ function buildStats(players,games){
 function combos4(n){const r=[];for(let a=0;a<n;a++)for(let b=a+1;b<n;b++)for(let c=b+1;c<n;c++)for(let d=c+1;d<n;d++)r.push([a,b,c,d]);return r;}
 function planGames(players,history,count,opts={}){
   const rng=mulberry32(opts.seed||7);
-  const active=players.filter(p=>p.here).map(p=>p.id);
+  // a player taking a rest (Skip on the Play tab) is here but left out of the games planned
+  const active=players.filter(p=>p.here&&!p.rest).map(p=>p.id);
   if(active.length<4||count<=0) return [];
+  // Two courts: a game can't use anyone still playing on the other court. The caller puts the games
+  // on court at the end of history (they count as played) and names in opts.onCourt who is still on
+  // the other court when the first planned game starts. After that the courts take turns, so each
+  // game must avoid the one before it, and "sat out twice" means sitting through two game starts in
+  // a row: a player who was in neither of the last two games and isn't in this one.
+  const two=opts.courts===2;
   // From 8 players up, half or more of the group sits each game; a softer sit-out penalty lets everyone partner everyone
   const sitW=active.length>=8?8:25,sitF=active.length>=8?10:40;
   const off={};players.forEach(p=>off[p.id]=p.offset||0);
@@ -426,56 +433,96 @@ function planGames(players,history,count,opts={}){
   const faceTop=(g,F)=>{for(const [s,o] of [[g.a,g.b],[g.b,g.a]]){const t=s.filter(isTop).length;if(t)for(const x of o)if(!isTop(x)&&x in F)F[x]+=t;}};
   if(rule)history.forEach(g=>faceTop(g,F0));
   const base=buildStats(players,history);
-  const last=history[history.length-1];
+  const last=history[history.length-1],last2=two?history[history.length-2]:null;
+  const ids4=g=>g?[...g.a,...g.b]:[];
+  const lastIn0=()=>last?new Set([...ids4(last),...ids4(last2)]):null;
   const C=combos4(active.length);
   // Each restart costs count x C.length pairings, so above 8 players we trade restarts for speed:
   // a re-plan has to stay well under a second on a phone. 4-8 players keep the full 300, so their plans don't change.
-  let restarts=opts.restarts||(active.length<=8?300:Math.min(300,Math.max(60,Math.round(294000/(count*C.length)))));
+  // Two courts re-plan every time a court frees up, for up to 20 players, so they get a smaller floor.
+  let restarts=opts.restarts||(active.length<=8?300:Math.min(300,Math.max(two?24:60,Math.round(294000/(count*C.length)))));
   // With levels, the first part of the restarts are the normal planner (so every other rule holds),
   // the rest lean towards sharing out the top level; the best plan overall wins. Above 8 players the
   // budget is tighter, so more of it goes to the level-aware part, where the spreading is decided.
   const plain=rule&&active.length>8?Math.max(20,Math.round(restarts*0.4)):restarts;
   if(rule)restarts*=2;
+  // Two courts: how many games in a row each player has been out of, counting the games on court.
+  // Coming straight off court counts 1 and costs nothing, because the other court's game always
+  // overlaps. From 2 up, leaving a free player out again costs more each time (8, 32, 72...), so
+  // whoever has waited longest goes on next. Counted back four games at most, so a late arrival or
+  // someone back from a rest comes on soon without jumping the whole queue.
+  // Waiting must not win outright, though: players who wait together then go on together, and the
+  // same foursome comes round again and again. So repeat partnerships cost three times as much as on
+  // one court. Measured over simulated nights with random game lengths (tests/planner-check.mjs):
+  // with 12 players every pair partners once in 33 games and nobody waits more than two game starts;
+  // a wait weight of 25 sent 26 of the 66 pairs unplayed and repeated others three times.
+  // Matched sides are scored while building, not only in polish(), because on two courts only the
+  // first planned game is ever played: the plan is redone each time a court frees up. Polish-only
+  // left 4 lopsided games in 24 with a Pro, two Advanced and three Beginners among 12; this gives 0
+  // and costs no partnerships in the level mixes tested.
+  const wt0={};
+  if(two)for(const id of active){let w=0;for(let i=history.length-1;i>=0&&w<4&&!ids4(history[i]).includes(id);i--)w++;wt0[id]=w;}
+  const waitW=8,waitF=40,partM=two?3:1;
+  // Partnership and opponent counts between active players, as flat number tables indexed by
+  // position in active: the inner loop looks pairs up millions of times, and building 'a|b'
+  // strings for each look-up was most of the planning time. Same numbers, same plans.
+  const nA=active.length,ix={};active.forEach((id,i)=>ix[id]=i);
+  const P0=new Float64Array(nA*nA),O0=new Float64Array(nA*nA);
+  for(let i=0;i<nA;i++)for(let j=i+1;j<nA;j++){const k=pk(active[i],active[j]);P0[i*nA+j]=P0[j*nA+i]=base.P[k]||0;O0[i*nA+j]=O0[j*nA+i]=base.O[k]||0;}
+  const PAIRINGS=[[0,1,2,3],[0,2,1,3],[0,3,1,2]];
   let best=null,bestScore=Infinity;
   for(let r=0;r<restarts;r++){
-    const gp={...base.gp},P={...base.P},O={...base.O},F={...F0},nudge=r>=plain;
-    let lastIn=last?new Set([...last.a,...last.b]):null;
+    const gp={...base.gp},Pm=P0.slice(),Om=O0.slice(),F={...F0},nudge=r>=plain;
+    let lastIn=lastIn0();
+    // two courts: who can't play the next game (still on the other court), and how long everyone has waited
+    let blk=two?new Set(opts.onCourt||[]):null;
+    const wt=two?{...wt0}:null;
     const plan=[];let sitTwice=0,balSum=0;
     for(let k=0;k<count;k++){
       const eff=active.map(id=>(gp[id]||0)+off[id]);
-      const sorted=[...eff].sort((x,y)=>x-y);
+      // the fairness baseline is the four least-played players who are free to play
+      const sorted=(blk&&blk.size?active.map((id,i)=>blk.has(id)?Infinity:eff[i]):[...eff]).sort((x,y)=>x-y);
       const minSum=sorted[0]+sorted[1]+sorted[2]+sorted[3];
+      if(!(minSum<Infinity))break;
+      // what leaving each player out of this game costs; a candidate's sit-out cost is the total minus its own four
+      const pen=active.map(id=>two?(blk.has(id)?0:waitW*Math.max(0,wt[id]-1)**2):(lastIn&&!lastIn.has(id)?sitW:0));
+      const penAll=pen.reduce((s,v)=>s+v,0);
       let opt=null,optC=Infinity;
       for(const c of C){
+        if(blk&&blk.size&&(blk.has(active[c[0]])||blk.has(active[c[1]])||blk.has(active[c[2]])||blk.has(active[c[3]])))continue;
         const ids=c.map(i=>active[i]);
         const fair=(c.reduce((s,i)=>s+eff[i],0)-minSum)*12;
-        let sit=0;
-        if(lastIn){for(const id of active){if(!ids.includes(id)&&!lastIn.has(id))sit+=sitW;}}
-        for(const [x,y,z,w] of [[0,1,2,3],[0,2,1,3],[0,3,1,2]]){
+        const sit=penAll-pen[c[0]]-pen[c[1]]-pen[c[2]]-pen[c[3]];
+        for(const [x,y,z,w] of PAIRINGS){
+          const ax=c[x],ay=c[y],bz=c[z],bw=c[w];
           const a=[ids[x],ids[y]],b=[ids[z],ids[w]];
-          const p1=P[pk(a[0],a[1])]||0,p2=P[pk(b[0],b[1])]||0;
-          const part=((p1+1)**2-1+(p2+1)**2-1)*4;
-          let opp=0;for(const u of a)for(const v of b)opp+=(O[pk(u,v)]||0);
+          const p1=Pm[ax*nA+ay],p2=Pm[bz*nA+bw];
+          const part=((p1+1)**2-1+(p2+1)**2-1)*4*partM;
+          const opp=Om[ax*nA+bz]+Om[ax*nA+bw]+Om[ay*nA+bz]+Om[ay*nA+bw];
           let top=0;
           if(nudge)for(const [s,o] of [[a,b],[b,a]]){const t=s.filter(isTop).length;if(t)for(const x of o)if(!isTop(x))top+=((F[x]+t)**2-F[x]**2)*(isLow(x)?4:2);}
-          const bal=even?Math.max(0,Math.abs(lvl[a[0]]+lvl[a[1]]-lvl[b[0]]-lvl[b[1]])-1)**2*balW:0;
+          const bal=even||two?gap2({a,b})*balW:0;
           const cost=fair+sit+part+opp*0.6+top+bal+rng()*(nudge?3+(r%4)*10:3);
           if(cost<optC){optC=cost;opt={a,b};}
         }
       }
       const ids=[...opt.a,...opt.b];
-      if(lastIn){for(const id of active){if(!ids.includes(id)&&!lastIn.has(id))sitTwice++;}}
+      if(two){
+        for(const id of active)if(!ids.includes(id)&&!blk.has(id))sitTwice+=Math.max(0,wt[id]-1)**2;
+        for(const id of active)wt[id]=ids.includes(id)?0:wt[id]+1;
+      }else if(lastIn){for(const id of active){if(!ids.includes(id)&&!lastIn.has(id))sitTwice++;}}
       for(const id of ids)gp[id]=(gp[id]||0)+1;
-      P[pk(opt.a[0],opt.a[1])]=(P[pk(opt.a[0],opt.a[1])]||0)+1;
-      P[pk(opt.b[0],opt.b[1])]=(P[pk(opt.b[0],opt.b[1])]||0)+1;
-      for(const u of opt.a)for(const v of opt.b)O[pk(u,v)]=(O[pk(u,v)]||0)+1;
+      const [A0,A1,B0,B1]=ids.map(id=>ix[id]);
+      Pm[A0*nA+A1]++;Pm[A1*nA+A0]++;Pm[B0*nA+B1]++;Pm[B1*nA+B0]++;
+      for(const u of [A0,A1])for(const v of [B0,B1]){Om[u*nA+v]++;Om[v*nA+u]++;}
       if(rule)faceTop(opt,F);
-      if(even)balSum+=gap2(opt);
-      plan.push(opt);lastIn=new Set(ids);
+      if(even||two)balSum+=gap2(opt);
+      plan.push(opt);
+      if(two)blk=new Set(ids);else lastIn=new Set(ids);
     }
     let unc=0,rep=0,opp2=0;
-    for(let i=0;i<active.length;i++)for(let j=i+1;j<active.length;j++){
-      const p=P[pk(active[i],active[j])]||0;if(p===0)unc++;rep+=p*p;opp2+=(O[pk(active[i],active[j])]||0)**2;
+    for(let i=0;i<nA;i++)for(let j=i+1;j<nA;j++){
+      const p=Pm[i*nA+j];if(p===0)unc++;rep+=p*p;opp2+=Om[i*nA+j]**2;
     }
     const effs=active.map(id=>(gp[id]||0)+off[id]);
     const imb=Math.max(...effs)-Math.min(...effs);
@@ -484,7 +531,7 @@ function planGames(players,history,count,opts={}){
       const nt=active.filter(id=>!isTop(id)),m=nt.reduce((s,id)=>s+F[id],0)/nt.length;
       topScore=nt.reduce((s,id)=>s+(F[id]-m)**2,0)/nt.length*20+nt.filter(isLow).reduce((s,id)=>s+Math.max(0,F[id]-m)**2,0)*20;
     }
-    const score=unc*UNC+sitTwice*sitF+imb*imb*15+rep*2+opp2*0.3+topScore+balSum*balW;
+    const score=unc*UNC+sitTwice*(two?waitF:sitF)+imb*imb*15+rep*2+opp2*0.3+topScore+balSum*balW;
     if(score<bestScore){bestScore=score;best=plan;}
   }
   if(rule&&best)best=polish(best);
@@ -492,15 +539,20 @@ function planGames(players,history,count,opts={}){
 
   // Score a whole plan the same way as above (used by the polishing step).
   function scorePlan(plan){
-    const gp={...base.gp},P={...base.P},O={...base.O},F={...F0};
-    let lastIn=last?new Set([...last.a,...last.b]):null,sitTwice=0,balSum=0;
+    const gp={...base.gp},P={...base.P},O={...base.O},F={...F0},wt=two?{...wt0}:null;
+    let lastIn=lastIn0(),sitTwice=0,balSum=0,blk=two?new Set(opts.onCourt||[]):null;
     for(const g of plan){
       const ids=[...g.a,...g.b];
-      if(lastIn){for(const id of active)if(!ids.includes(id)&&!lastIn.has(id))sitTwice++;}
+      if(two){
+        for(const id of active)if(!ids.includes(id)&&!blk.has(id))sitTwice+=Math.max(0,wt[id]-1)**2;
+        for(const id of active)wt[id]=ids.includes(id)?0:wt[id]+1;
+        blk=new Set(ids);
+      }else if(lastIn){for(const id of active)if(!ids.includes(id)&&!lastIn.has(id))sitTwice++;}
       for(const id of ids)gp[id]=(gp[id]||0)+1;
       P[pk(g.a[0],g.a[1])]=(P[pk(g.a[0],g.a[1])]||0)+1;P[pk(g.b[0],g.b[1])]=(P[pk(g.b[0],g.b[1])]||0)+1;
       for(const u of g.a)for(const v of g.b)O[pk(u,v)]=(O[pk(u,v)]||0)+1;
-      faceTop(g,F);balSum+=gap2(g);lastIn=new Set(ids);
+      faceTop(g,F);balSum+=gap2(g);
+      if(!two)lastIn=new Set(ids);
     }
     let unc=0,rep=0,opp2=0;
     for(let i=0;i<active.length;i++)for(let j=i+1;j<active.length;j++){
@@ -509,7 +561,7 @@ function planGames(players,history,count,opts={}){
     const effs=active.map(id=>(gp[id]||0)+off[id]),imb=Math.max(...effs)-Math.min(...effs);
     const nt=active.filter(id=>!isTop(id)),m=nt.reduce((s,id)=>s+F[id],0)/nt.length;
     const topScore=nt.reduce((s,id)=>s+(F[id]-m)**2,0)/nt.length*20+nt.filter(isLow).reduce((s,id)=>s+Math.max(0,F[id]-m)**2,0)*20;
-    return unc*UNC+sitTwice*sitF+imb*imb*15+rep*2+opp2*0.3+topScore+balSum*balW;
+    return unc*UNC+sitTwice*(two?waitF:sitF)+imb*imb*15+rep*2+opp2*0.3+topScore+balSum*balW;
   }
   // Swap opponents between two games (every partnership and game count stays the same,
   // only who faces whom changes), or swap the order of two games. Keep any change that scores better.
@@ -526,6 +578,7 @@ function planGames(players,history,count,opts={}){
         for(const [g1,g2] of tries){
           if(new Set([...g1.a,...g1.b]).size<4||new Set([...g2.a,...g2.b]).size<4)continue;
           const nx=cur.slice();nx[i]=g1;nx[j]=g2;
+          if(two&&!(clear(nx,i)&&clear(nx,j)))continue;
           const sc=scorePlan(nx);
           if(sc<cs-1e-9){cur=nx;cs=sc;better=true;}
         }
@@ -533,6 +586,23 @@ function planGames(players,history,count,opts={}){
     }
     return cur;
   }
+  // two courts: game k shares nobody with the game before it or after it (game 0 avoids the other court)
+  function clear(plan,k){
+    const s=new Set(ids4(plan[k]));
+    const before=k?ids4(plan[k-1]):(opts.onCourt||[]);
+    return !before.some(id=>s.has(id))&&!(k+1<plan.length&&ids4(plan[k+1]).some(id=>s.has(id)));
+  }
+}
+// Two courts: plan the games after the ones on court. courts holds the game on each court, or null
+// when it's free. The next game goes to whichever court frees first. That is taken to be the one that
+// went on first, so the plan avoids the players on the other one. Games on court count as played.
+// How far ahead to plan on two courts: far enough for the rotation to come out right with up to 12
+// players, shorter above that, where it can't finish anyway, to keep each re-plan quick on a phone.
+const twoCourtHorizon=n=>n<=12?20:12;
+function planTwoCourts(players,history,courts,count,opts={}){
+  const on=courts.filter(Boolean).slice().sort((x,y)=>(x.at||0)-(y.at||0)).map(g=>({a:g.a,b:g.b}));
+  const stay=on[on.length-1];
+  return planGames(players,[...history,...on],count,{...opts,courts:2,onCourt:stay?[...stay.a,...stay.b]:[]});
 }
 
 // ---------- state ----------
