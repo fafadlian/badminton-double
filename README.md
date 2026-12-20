@@ -1,8 +1,8 @@
 # Badminton Doubles
 
-A badminton doubles scorekeeper for 4 to 10 players sharing one court. It plans who plays with whom so that everyone partners everyone, keeps score from one phone, and turns the night's results into standings, stats and an award for each player.
+A badminton doubles scorekeeper for 4 to 10 players sharing one court, or 9 to 20 on two courts. It plans who plays with whom so that everyone partners everyone, keeps score from one phone (or one phone per court, live), and turns the night's results into standings, stats and an award for each player.
 
-It is a single HTML file with no backend, account or install. Open it in a phone browser, or add it to your home screen.
+It is a single HTML file with no server, account or install. Open it in a phone browser, or add it to your home screen. Scoring each court on its own phone uses a free Firebase database that you set up once ([Live sharing](#live-sharing)); everything else works without it.
 
 <p>
   <img src="docs/court.png" alt="Game in progress: the court with four players, the score 10–8, and the next games in the queue" width="260">
@@ -17,9 +17,9 @@ It is a single HTML file with no backend, account or install. Open it in a phone
 
 | Tab | What's on it |
 |---|---|
-| **Play** | The court, the score, the game timer and who's up next. Nothing else, so you never scroll while scoring. |
+| **Play** | The court, the score, the game timer and who's up next. Nothing else, so you never scroll while scoring. On two courts, a switch between the courts and a list of who's where. |
 | **Results** | Standings, awards and highlights, with per-player stats, partners and every game folded away underneath. |
-| **Setup** | Players, matchups, game mode, the session planner, export and import, and reset. A new session starts here and ends with **Start playing**. |
+| **Setup** | Players, courts, live sharing, matchups, game mode, the session planner, export and import, and reset. A new session starts here and ends with **Start playing**. |
 | **About** | What the app is, how to use it, and what the numbers and awards mean. |
 
 The top of every tab shows the day and date of the session, taken from when you start playing, and the rules line under the title is a shortcut to Setup.
@@ -27,6 +27,9 @@ The top of every tab shows the day and date of the session, taken from when you 
 ## What it does
 
 - **Partner rotation.** Plans the games so every pair partners at least once, games are shared out evenly, and nobody sits out more than they have to.
+- **Two courts.** Two games at once for 9 to 20 players. Each time a court finishes, its next game is picked from the players who aren't on the other court, so whoever has waited longest goes on. See [Two courts](#two-courts).
+- **Breaks.** On two courts, tap a name under **Players** on the Play tab and they're left out of the next games until you tap them again.
+- **Live sharing.** Score each court on its own phone. Every point shows on every phone as it happens, and it keeps working through patchy signal. See [Live sharing](#live-sharing).
 - **Levels.** Each player can be set as Beginner, Intermediate, Advanced or Pro. The planner shares out games against the top level evenly, so the weakest player doesn't keep getting the strongest opponents.
 - **Matchups.** Choose what comes first when levels differ: **Mix everyone** (the default) or **Even games**. Each says what it costs before you pick it.
 - **Late arrivals and early leavers.** Mark someone as here or not here and the remaining games are re-planned. The game on court stays as it is unless someone in it leaves.
@@ -78,6 +81,50 @@ Changing this re-plans the games after the one on court, so you can switch mid-s
 
 With 8 players or more, sharing out the top player costs a few extra back-to-back rests, because half the group sits out every game. With 9 or 10 the sharing is close but not exact: one person may face the top level once more than the rest, and the lowest level still faces them least.
 
+## Two courts
+
+Set **Setup → Courts** to **2 courts** for two games at once. It needs at least 9 players: with 8, the same two foursomes would swap courts all night. Up to 20 can play.
+
+The plan works differently from one court. The night isn't fixed in advance, because the courts finish at different times. Each time a court finishes, the planner looks at who is free (here, not taking a break, not on the other court) and puts the best next game straight onto that court:
+
+- Whoever has waited longest goes on. Waiting gets more costly each game start someone misses, so nobody waits much longer than the group size forces.
+- New partners come first, as on one court. Groups who waited together don't simply go back on together, so the same foursome doesn't keep coming round.
+- Levels and **Matchups** work as on one court. The two sides of each game are matched as the game is picked, in both modes.
+
+**Up next** shows the next few games as a forecast. It can change as the courts finish.
+
+What to expect, from simulated nights with random game lengths:
+
+| Players | Games | Every pair partners | Longest wait | Games each |
+|---|---|---|---|---|
+| 10 | 23 | all but 0–1 pairs | 2 game starts | within 2 |
+| 12 | 33 | all 66, once each | 2 game starts | all equal |
+| 16 | 24 | 48 new pairs, none twice | 3 game starts | all equal |
+| 20 | 24 | 39 new pairs, a few twice | 4 game starts | within 1 |
+
+A game start is when either court begins a game, so two starts is roughly one game's length.
+
+## Live sharing
+
+One phone per court. In **Setup → Live sharing**, tap **Share this session** on one phone. On the other phone, tap **Join with a code** and type the 8-character code. Then pick which court each phone scores. Each phone shows the other court's score live, read-only, with a button to take it over.
+
+- Finished games, breaks, arrivals and setting changes reach every phone.
+- If a phone loses signal, it keeps scoring. Its changes go up when the signal comes back, even after a reload.
+- If both courts finish at the same moment, each phone puts its next game on its own court. If the two picks clash, one phone re-plans with the other's game in view.
+- **Stop sharing on this phone** keeps every game on that phone. **End for everyone** deletes the shared copy; each phone keeps its own games.
+
+### Setting it up (once)
+
+Live sharing uses a Firebase Realtime Database in your own Google account. The free plan is plenty: it allows 100 phones connected at once, and a night uses a few.
+
+1. Create a project at [console.firebase.google.com](https://console.firebase.google.com/). Analytics isn't needed.
+2. **Security → Authentication → Get started**, then on the **Sign-in method** tab enable **Anonymous**. Players never sign in; each phone gets an anonymous ID so the database rules can turn away anything else.
+3. **Databases & Storage → Realtime Database → Create database**. Pick a location near you and start in **locked mode**.
+4. On the database's **Rules** tab, paste the contents of [`database.rules.json`](database.rules.json) and **Publish**. They allow a signed-in phone to read and write a session only if it knows the code, and nobody can list the sessions.
+5. **Project settings → General → Your apps**, add a **Web** app (no hosting needed). Copy `apiKey`, `authDomain`, `databaseURL`, `projectId` and `appId` from the config it shows into `FIREBASE_CONFIG` near the top of the live-sharing section in `index.html`, and push. (`databaseURL` only appears once the database exists.)
+
+The `apiKey` isn't a secret: it only identifies your project, and the rules decide what anyone can do. Shared sessions stay in the database until someone taps **End for everyone**; you can also delete old ones from the console's **Data** tab.
+
 ## Game modes
 
 Set these on **Setup → Game mode**, or tap a preset:
@@ -108,6 +155,8 @@ The **Session** section on Setup works out whether your games fit the booking:
 If the games won't fit, it shows a **Too long** warning with one-tap fixes: play to a lower score, add a time limit, or plan fewer games. If there's time left over, it offers to fill it.
 
 ## How many games?
+
+These numbers are for one court. On two courts, the session planner counts two games at a time, so about twice as many fit in a booking.
 
 Each game uses two partnerships, so pairing everyone once takes:
 
@@ -164,7 +213,7 @@ Each award comes from a rule about the night's results, not from AI, so it works
 
 ## Your data
 
-Scores are saved in the phone's browser storage (`localStorage`). Nothing is sent anywhere, and nothing is stored in this repository.
+Scores are saved in the phone's browser storage (`localStorage`). Nothing is stored in this repository, and nothing is sent anywhere unless you share a session live. A shared session's names and scores are kept in your Firebase database under its code until someone taps **End for everyone**.
 
 - Each phone and browser has its own copy.
 - Clearing browser data, or using a private window, loses it.
@@ -189,7 +238,9 @@ Every push to `main` redeploys the site.
 | `manifest.webmanifest` | App name, colours and icons for Add to Home Screen |
 | `icons/` | App icons |
 | `docs/` | Screenshots for this README |
-| `tests/planner-check.mjs` | Checks the planner: run `node tests/planner-check.mjs` |
+| `database.rules.json` | Security rules for live sharing, to paste into Firebase |
+| `tests/planner-check.mjs` | Checks the planner, one court and two: run `node tests/planner-check.mjs` |
+| `tests/browser/` | Drives the app in headless Chrome: one court, two courts, and two phones sharing live against a local database stand-in. Setup steps are at the top of `run.mjs` |
 | `CLAUDE.md` | Notes for Claude Code: structure, decisions and conventions |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are |
 

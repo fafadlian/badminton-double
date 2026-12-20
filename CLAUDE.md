@@ -1,44 +1,49 @@
 # Badminton Doubles
 
-A phone web app that plans and scores a night of badminton doubles for 4–10 players on one court, then sums it up with standings, stats and awards. It is used by one scorer on one phone, live, at the court. Hosted on GitHub Pages from this repo.
+A phone web app that plans and scores a night of badminton doubles for 4–10 players on one court, or 9–20 on two, then sums it up with standings, stats and awards. It is used live at the court, by one scorer on one phone, or one phone per court sharing the session through Firebase. Hosted on GitHub Pages from this repo.
 
 ## Hard constraints
 
-- **One file, no backend.** The whole app is `index.html`: markup, CSS and JavaScript. No build step, no framework, no server, no accounts.
-- **Offline first.** `sw.js` caches the app (network first, cache fallback). Scores live in the browser's `localStorage` only.
+- **One file, no server of our own.** The whole app is `index.html`: markup, CSS and JavaScript. No build step, no framework, no accounts. The one backend is optional: live sharing uses the group's own Firebase Realtime Database (`FIREBASE_CONFIG` in `index.html`, rules in `database.rules.json`), and the SDK is only loaded when a phone shares or joins. Everything else must keep working with sharing never set up.
+- **Offline first.** `sw.js` caches the app (network first, cache fallback), the Firebase SDK included. Scores live in the browser's `localStorage`; while sharing, each phone still keeps its full copy there and the database is a mirror.
 - **Phone first.** Design for 390 px wide, one-handed, in light and dark mode. Tap targets at least 44 px. No horizontal page scroll; wide tables scroll inside `.tablebox`.
 - **No form submission.** The app also runs inside a sandboxed frame (the Claude viewer) where `<form>` submit events are blocked. Buttons must use `type="button"` with a `data-act` handler. Never rely on `submit`.
 - **No hash navigation.** The viewer refuses `location.hash` changes (`Not allowed to navigate top frame to data URL`) and `hashchange` may never fire, so a bare `<a href="#play">` does nothing. Tabs switch through a click handler calling `goTab`/`showTab`; the hash is only kept in step with `history.pushState` for deep links and the back button.
 - **No `alert`, `confirm` or `prompt`.** Confirm in the page itself (two-tap buttons, inline cards).
-- **External resources:** only Google Fonts (Barlow, Barlow Condensed) with system fallbacks.
+- **External resources:** Google Fonts (Barlow, Barlow Condensed) with system fallbacks, and the Firebase SDK from `www.gstatic.com/firebasejs/` when sharing live.
 
 ## How index.html is organised
 
 All behaviour is in one inline `<script>`, in this order:
 
-1. **Planner**: `mulberry32`, `buildStats`, `planGames(players, history, count)`. Deterministic (seeded), so the same players, levels and history always give the same plan.
-2. **State**: `KEY` for localStorage, `DEFAULT_NAMES`, `initial()`, `newSession()`.
+1. **Planner**: `mulberry32`, `buildStats`, `planGames(players, history, count, opts)`, `planTwoCourts(players, history, courts, count, opts)`, `twoCourtHorizon(n)`. Deterministic (seeded), so the same players, levels and history always give the same plan.
+2. **State**: `KEY` for localStorage, `DEFAULT_NAMES`, `initial()`, `newSession()`. Then **two courts**: `twoC()`, `plan2()`, `fillCourts()` (put the next planned game on each free court), `replan2()`, `waiting()`.
 3. **Game mode**: `DEFAULT_RULES`, `PRESETS`, `regularWin`, `validScore`, the per-game timer, `rulesLine` and `rulesSentence`.
 4. **Levels**: `LEVELS`, `levelNote()`.
 5. **Session planner**: pace (seconds per point, learned from finish times), minutes per game, games that fit.
 6. **Tabs**: `showTab`, `route`, `goTab` (hash routing: `#play`, `#results`, `#setup`, `#about`).
-7. **Render functions**: one per section (`renderCourt`, `renderStandings`, `renderStats`, `renderChars` for awards, `renderPairs`, `renderRoster`, `renderMode`, `renderMatch`, `renderSession`, `renderBackup`, `renderAbout`...). `render()` calls them all.
-8. **Actions**: one delegated `click` listener switching on `data-act`, plus `change` (level selects, file import) and `keydown` (Enter in the player editor).
+7. **Render functions**: one per section (`renderCourt` → `courtCard`/`renderCourts2`, `renderWho`, `renderStandings`, `renderStats`, `renderChars` for awards, `renderPairs`, `renderRoster`, `renderCourtsSet`, `renderLive`, `renderMode`, `renderMatch`, `renderSession`, `renderBackup`, `renderAbout`...). `render()` calls them all. Sections are written through `out('#id').innerHTML=`, which skips a write when the HTML is unchanged: see the decision on lost taps below.
+8. **Live sharing**: `FIREBASE_CONFIG`, `loadFirebase`, the converters to and from the database shape (`setupFb`, `courtFb`, `histFb`, `fromRemote`), `syncPush` (local change → database), `onRemote`/`applyRemote` (database → local), `autoFill`, `startSharing`/`stopSharing`, `renderLive`.
+9. **Actions**: one delegated `click` listener switching on `data-act`, plus `change` (level selects, file import) and `keydown` (Enter in the player editor). Court buttons carry `data-court` on two courts; `actOn(b)` finds the game a button acts on.
 
 ### State shape (saved in localStorage and in exported files)
 
 ```js
 state = {
-  players: [{ id, here, offset, level }],   // level 1 Beginner, 2 Intermediate, 3 Advanced, 4 Pro
-  history: [{ a:[id,id], b:[id,id], sa, sb, t, to, dz, timed, cr }], // finished games
+  players: [{ id, here, offset, level, rest }], // level 1 Beginner … 4 Pro; rest true = taking a break (two courts)
+  history: [{ a:[id,id], b:[id,id], sa, sb, t, to, dz, timed, cr, court, k }], // finished games
   //   t finish time (ms), to points-to-win, dz false if deuce was off, timed true if ended by the time limit,
-  //   cr { id: points won personally } when the scorer tapped names
-  plan: [{ a, b }],                          // games still to play; plan[0] is on court
-  cur: { sa, sb, log:[{ s:'a'|'b', by:id|null }], start },  // game on court
+  //   cr { id: points won personally } when the scorer tapped names, court 1|2 on two courts,
+  //   k the game's database key while sharing (left out of exports)
+  plan: [{ a, b }],                          // one court: games still to play, plan[0] on court
+                                             // two courts: only the games after the ones on court
+  cur: { sa, sb, log:[{ s:'a'|'b', by:id|null }], start },  // one court: the game on court
+  courts: [court|null, court|null],          // two courts: { a, b, sa, sb, log, start, at } per court, null when free
   target,                                    // total games planned
   clockStart, date: 'YYYY-MM-DD', started,
   rules: { target, deuce:'none'|'cap'|'nocap', cap, limit, timeUp:'golden'|'draw', sessionMin, warmup, rounds,
-           pairing:'mix'|'even' }       // what the planner puts first when levels differ
+           pairing:'mix'|'even',             // what the planner puts first when levels differ
+           courts:1|2 }
 }
 ```
 
@@ -56,6 +61,16 @@ Export format: `{ app:'thursday-doubles', v:5, date, players, history, target, r
 
 When levels or attendance change, `replan()` keeps the game on court (once play has started) and re-plans the rest.
 
+### Two courts
+
+`planGames(..., {courts:2, onCourt})` adds three things and changes nothing on one court (the one-court plans were checked identical against the old planner over 42 setups):
+
+- **No clashes.** The first planned game avoids `onCourt` (whoever is on the other court), and each later game avoids the one before it, because the courts take turns.
+- **Waiting.** `wt` counts how many games in a row each player has been out of. Coming straight off court is 1 and free; leaving a free player out at 2 or more costs `8 × (wt − 1)²`. Counted back four games at most, so a late arrival or someone back from a break comes on soon without jumping the whole queue.
+- **Matched sides in the build.** On two courts only the first planned game is ever played (the plan is redone each time a court frees up), so side balance is scored while building, in both pairing modes, not only in `polish()`.
+
+`planTwoCourts` puts the games on court at the end of history (they count as played) and assumes the court that went on first frees first. The app re-plans whenever a court finishes and puts `plan[0]` on it. It plans `twoCourtHorizon(n)` games ahead: 20 up to 12 players, 12 above.
+
 ## Decisions already made (don't reopen without asking)
 
 - **Levels** only decide who plays the strongest players and who faces whom. They never change who partners whom — except in the `'even'` pairing mode, which is the one place that trade is on offer, and the card says so before the group picks it.
@@ -65,6 +80,12 @@ When levels or attendance change, `replan()` keeps the game on court (once play 
 - **`unc` is not in the greedy candidate cost, only in the plan score.** That is why `'even'` lost partnerships: the build has no way to see the 200 it would save, only the balance penalty it would pay, and `part` (the repeat penalty) only ever rises for *other* pairs. The rotation completes in `'mix'` by gradient, not by rule. If a future change needs the build to know about missing partnerships, that is the place to look — but it affects both modes, so measure it.
 - **Dropping rule 1 for even games was tried as a default and rejected (2026-11-09), then shipped as a toggle (2026-11-10).** Softening `unc*1000` to 200 and scoring side balance during the build does make games even: over the 12 level mixes in the tests, uneven games fall from 25 to 3 in 171 games and lopsided ones from 4 to 0. The costs are real and were measured twice: 1-2 partnerships a night never happen, game counts drift to a spread of 2 (raising `imb*imb*15` four-fold did not fix it), someone can sit one more game in a row, and the group stratifies — with a Pro and an Advanced among 10, the Pro's side faces the second-strongest six times and the two Beginners **zero**. A night where the weakest and strongest never meet is not something a group should get by accident, so this is `rules.pairing` on Setup → Matchups and not the default, with its costs written on the card. Don't make `'even'` the default, and don't quietly widen what it trades: the few uneven games left in `'mix'` are the price of the full rotation, not a bug.
 - **Even sides change who faces the top level.** Matching the sides means the strongest two players meet each other more often, so "shared out evenly" now holds among players of similar level rather than across everyone. The lowest level still faces the top least, which is the part that matters. Levels also buy this with a few extra back-to-back rests, so the sit-out floor in the tests is exact only when levels are off.
+- **Two courts need 9 players (2026-12-20).** With 8, every game is the four who just came off, so the same two foursomes swap courts all night. Up to 20: above that a re-plan gets slow on a phone.
+- **Two-court weights (2026-12-20), measured with `tests/planner-check.mjs`'s simulated nights (random 8–16 minute games).** A wait weight of 25 made waiting win outright: players who waited together went on together, and with 12 players 26 of 66 pairs never partnered while others partnered three times. Weight 8 with repeat partnerships costing 3× (`partM`) gives, with 12 players over 33 games, every pair once and nobody waiting more than 2 game starts. 16 players: 48 new pairs in 24 games, none twice, longest wait 3. 20 players: 39 new pairs, a few twice, longest wait 4. Raising game-count fairness (`fair ×2, ×3`) did not fix the occasional 2-game spread with 9–10 players and cost partnerships, so the tests allow a spread of 2 on two courts.
+- **Pair look-ups are number tables.** The inner loop used to build `'a|b'` strings millions of times; `Pm`/`Om` are flat arrays indexed by position in `active`. Same numbers, same plans, about six times faster (10 players with levels: 3.2 s → 0.5 s), which is what makes 20 players on two courts possible.
+- **Live sharing: what goes where (2026-12-20).** The plan is never stored in the database: the planner is deterministic, so each phone works out "up next" from the same session. Points are plain writes to `courts/cN` (only the phone scoring a court writes its points; a transaction per point queued up retries and dropped points when taps came fast). Putting a different game on a court (a claim, a line-up change, an undo) is a transaction on `courts` that fails if anyone in it is on the other court or the court changed since this phone last saw it; the phone then re-plans and tries again. Players and settings are written per field and per player (`setup/players/3`), so two phones changing different players at once both keep their change. Finished games are pushed with their court freed in the same update. A phone only fills and scores the courts it is set to score.
+- **Live sharing: lost taps (2026-12-20).** The other phone's points arrive all the time. Rewriting this phone's court between finger-down and finger-up swallowed the tap, so sections are written through `out()`, which skips unchanged HTML, and on two courts the court switch and the court itself are separate containers. Changes made on this phone that haven't gone up yet are sent before an incoming snapshot is applied (`flushRemote`), or the older snapshot would wipe them.
+- **Live sharing was tested against a stand-in, not real Firebase.** `tests/browser/` runs the real Firebase SDK against `firebase-server` (an open-source re-implementation of the database protocol that also enforces `database.rules.json`) with a faked anonymous sign-in. Check a real project once before relying on it at the court.
 - **No Elo, no head start, no in-night learning of ratings.** All were explored in simulation and judged over-engineered for this group.
 - **Standings** rank by win % (a draw counts as half), then points won %, then point difference per game.
 - **Terms:** P, W, D, L, PF, PA, PD, Win %, Pts won %, Own pts, Own share, Deuce W–L, Max score, Golden point, Total games, Awards. Use these words in UI copy.
@@ -80,12 +101,15 @@ When levels or attendance change, `replan()` keeps the game on court (once play 
 
 - `node tests/planner-check.mjs` checks the planner for 4–10 players, with and without levels, and runs every level mix in **both pairing modes**: every partnership happens when the games fit, game counts are even, no back-to-back sit-outs (up to 7 players) and no more than the unavoidable floor (9–10), nobody sits out more than `n-6` games in a row, the top level is shared out evenly, planning stays under 5 s, and the plan is deterministic. When fewer games are planned than the full rotation needs, it checks no pair partners twice before every pair has partnered once. In `'even'` mode it loosens exactly what that mode trades (up to 2 partnerships missed, game counts 2 apart, one extra game on the bench, no shared-out top level) and tightens what it promises: no lopsided game at all, uneven games within a budget of `max(2, count/10)`, and never worse matchups than `'mix'` gave the same night. That budget was a flat ban until 2026-11-14; it is a budget now because banning uneven games is what locked the plan (see the decision above), so don't turn it back into `uneven === 0`. It also checks that with one level present both modes plan the same games. Run it after any planner change.
 - For UI changes, check at 390 px wide in light and dark mode, and check that the page never scrolls sideways.
+- `node tests/browser/run.mjs` (setup steps at the top of the file) drives the app in headless Chrome: one court, two courts in light and dark with no sideways scroll, and two phones sharing live (joining, live points, both courts finishing at once, breaks taken on both phones at once, a phone going offline and catching up, undo, reload, ending). Run it after any change to scoring, two courts or sharing.
+- The planner checks now also simulate two-court nights for 9–20 players: no clashes, game counts within 2, nobody waiting more than `max(2, ceil(n/4) − 1)` game starts, at most 4 pairs missed when the games fit, nobody partnering twice too soon, and each re-plan under 1.5 s.
 
-## Ideas on the roadmap (not started)
+## Ideas on the roadmap
 
-1. **Two courts, one phone:** plan in rounds of two simultaneous games (Court 1 and Court 2, with the rest sitting out) for about 10 players. One scorer enters both courts.
-2. **Two phones without a backend:** share the plan by export and import at the start, then merge results at the end.
-3. **Live sync between phones:** needs shared storage (for example Firebase with a session code). Only if 1 and 2 aren't enough.
+1. ~~Two courts, one phone~~ (done, 2026-12-20, as a rolling plan rather than rounds: no court waits for the other).
+2. **Two phones without a backend:** share the plan by export and import at the start, then merge results at the end. Still open, for groups who don't want a Firebase project.
+3. ~~Live sync between phones~~ (done, 2026-12-20: Firebase Realtime Database with a join code).
+4. **Live sharing on one court**, so others can follow the score: the sync layer only maps `state.courts`, so one court would need `cur`/`plan[0]` mapped too.
 
 ## Privacy
 

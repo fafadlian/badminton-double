@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Badminton doubles rotation and scorekeeper for 4–10 players on one court.">
+<meta name="description" content="Badminton doubles rotation and scorekeeper for 4–10 players on one court, or up to 20 on two.">
 <meta name="theme-color" content="#1B7650">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -118,12 +118,19 @@ button.chip{min-height:36px;padding:4px 14px}
 .donecard p{margin:0}
 
 /* two courts: switch between courts, each with its live score */
+.ctabsbox{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
 .ctabs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ctab{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:48px;padding:6px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--muted)}
 .ctab b{font-family:var(--font-display);font-weight:700;font-size:1.1rem;text-transform:uppercase;letter-spacing:.04em}
 .ctab .num{font-family:var(--font-display);font-weight:700;font-size:1.3rem}
 .ctab[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
 .ctab[aria-pressed="true"] b{color:var(--accent)}
+/* live sharing */
+.code{font-family:var(--font-display);font-weight:700;font-size:2.4rem;letter-spacing:.08em;line-height:1.1}
+.livebar{margin:0;display:flex;align-items:center;gap:8px;color:var(--muted);font-size:.9rem}
+.livebar .dotlive{width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.livebar.off .dotlive{background:var(--warn)}
+.score.ro{cursor:default}
 /* queue */
 .queue{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;border-top:1px solid var(--line)}
 .queue li{display:grid;grid-template-columns:3rem 1fr;gap:2px 8px;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -352,6 +359,10 @@ a.eyebrow:focus-visible{outline:3px solid var(--accent);outline-offset:2px;borde
     <section aria-labelledby="h-courts">
       <h2 id="h-courts">Courts</h2>
       <div id="courtsset" class="rosterwrap"></div>
+    </section>
+    <section aria-labelledby="h-live">
+      <h2 id="h-live">Live sharing</h2>
+      <div id="live" class="rosterwrap"></div>
     </section>
     <section aria-labelledby="h-match">
       <h2 id="h-match">Matchups</h2>
@@ -729,6 +740,7 @@ function fillCourts(st=state,only){
   if(!st.courts)st.courts=[null,null];
   for(let i=0;i<2;i++){
     if(st.courts[i]||(only!==undefined&&only!==i))continue;
+    if(st===state&&!canScore(i))continue; // sharing live: the phone scoring that court fills it
     const p=plan2(st);if(!p.length)continue;
     st.courts[i]={a:p[0].a,b:p[0].b,sa:0,sb:0,log:[],at:Date.now()+i};
   }
@@ -800,7 +812,7 @@ function sessionDay(){
 const dayLabel=()=>sessionDay().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 function stampDate(){if(!state.date)state.date=ymd(sessionDay());}
 const fmtDur=m=>{m=Math.round(m);const h=Math.floor(m/60),mm=m%60;return h?`${h}h${mm?` ${mm}m`:''}`:`${mm} min`;};
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}if(sync)queuePush();}
 function load(){try{const r=localStorage.getItem(KEY);return r?JSON.parse(r):null}catch(e){return null}}
 const $=s=>document.querySelector(s);
 const pair=t=>`${t[0]} &amp; ${t[1]}`;
@@ -852,16 +864,20 @@ function goTab(t){
 const modeLocked=()=>twoC()?state.courts.some(c=>c&&(c.sa+c.sb)>0):!!state.plan[0]&&(state.cur.sa+state.cur.sb)>0;
 
 // ---------- render ----------
+// Sections are written through out(): a section whose HTML hasn't changed is left alone. While live
+// sharing, the other phone's points arrive all the time, and rewriting this phone's court mid-tap
+// (finger down, not yet up) would swallow the tap.
+const out=sel=>{const el=$(sel);return {set innerHTML(h){if(el&&el._h!==h){el.innerHTML=h;el._h=h;}}};};
 function render(){
   const played=state.history.length,total=played+state.plan.length;
   if(twoC()){const on=state.courts.filter(Boolean).length;$('#meta').textContent=`${played} of ${state.target} games played${on?` · ${on} on court`:''}`;}
   else $('#meta').textContent=state.plan.length?`Game ${played+1} of ${total}`:`${played} games played`;
   $('#dateline').textContent=dayLabel();
   const r=R();$('#ruleline').textContent=`${r.courts===2?'2 courts':'1 court'} · first to ${r.target}${r.deuce==='cap'?` · deuce to ${r.cap}`:r.deuce==='nocap'?' · deuce, no cap':''}${r.limit?` · ${r.limit} min`:''}`;
-  renderMode();renderCourtsSet();renderMatch();renderClock();renderArrivals();renderCourt();renderWho();renderNext();renderStandings();renderChars();renderStats();renderPairs();renderRoster();renderResults();renderSession();renderBackup();renderAbout();renderShare();
+  renderMode();renderCourtsSet();renderLive();renderMatch();renderClock();renderArrivals();renderCourt();renderWho();renderNext();renderStandings();renderChars();renderStats();renderPairs();renderRoster();renderResults();renderSession();renderBackup();renderAbout();renderShare();
 }
 function renderClock(){
-  const el=$('#clock');
+  const el=out('#clock');
   const r=R();
   if(!state.clockStart){el.innerHTML=`<button class="pill" data-act="clock">Start ${fmtDur(r.sessionMin)} clock</button>`;return;}
   const el_=(Date.now()-state.clockStart)/60000,left=Math.round(r.sessionMin-el_),warm=Math.ceil(r.warmup-el_);
@@ -874,12 +890,12 @@ function renderClock(){
 function renderArrivals(){
   const st=buildStats(state.players,state.history);
   const away=state.players.filter(p=>!p.here&&!st.gp[p.id]);
-  $('#arrivals').innerHTML=away.map(p=>`<div class="arrive"><p><b>${p.id}</b> hasn't arrived yet.</p><button class="btn primary" data-act="toggle" data-id="${p.id}">${p.id} is here</button></div>`).join('');
+  out('#arrivals').innerHTML=away.map(p=>`<div class="arrive"><p><b>${p.id}</b> hasn't arrived yet.</p><button class="btn primary" data-act="toggle" data-id="${p.id}">${p.id} is here</button></div>`).join('');
   $('#arrivals').hidden=!away.length;
 }
 function renderCourt(){
   if(twoC()){renderCourts2();return;}
-  const g=state.plan[0],el=$('#oncourt');
+  const g=state.plan[0],el=out('#oncourt');
   if(!g){
     el.innerHTML=`<div class="donecard"><p><b>All ${state.history.length} planned games are done.</b> Add another if there's time left on the court.</p><button class="btn primary" data-act="more">Add one more game</button></div>`;
     return;
@@ -892,6 +908,14 @@ function renderCourt(){
 function courtCard(g,cur,ci,n){
   const two=ci!==null,dc=two?` data-court="${ci}"`:'',sw=swapMode&&(!two||swapCourt===ci),ck=two?'c'+ci:'x';
   const {sa,sb}=cur,sits=two?waiting():sitting(g);
+  if(two&&!canScore(ci))return `
+  <div class="court" role="img" aria-label="${g.a.join(' and ')} versus ${g.b.join(' and ')}">
+    <div class="half a">${g.a.map(id=>`<span class="nm">${id}</span>`).join('')}</div>
+    <div class="net"></div>
+    <div class="half b">${g.b.map(id=>`<span class="nm">${id}</span>`).join('')}</div>
+  </div>
+  <div class="scores">${['a','b'].map(s=>{const v=cur['s'+s],o=cur[s==='a'?'sb':'sa'];return `<div class="score ro"><span class="val ${v>o?'lead':''}">${v}</span><span class="who">${g[s].join(' &amp; ')}</span></div>`}).join('')}</div>
+  <div class="courtbar"><p class="note">Court ${ci+1} is scored on another phone. Its score updates here as it happens.</p><button class="btn ghost small" id="takecourt" data-act="takecourt"${dc}>Score it here</button></div>`;
   return `
   <div class="court" role="img" aria-label="${g.a.join(' and ')} versus ${g.b.join(' and ')}">
     <div class="half a">${g.a.map(id=>nmBtn(id,cur,dc,sw)).join('')}</div>
@@ -913,14 +937,17 @@ function courtCard(g,cur,ci,n){
 }
 // Two courts: a switch between the courts with each one's live score, then the chosen court.
 function renderCourts2(){
-  const el=$('#oncourt'),C=state.courts;
+  const C=state.courts;
+  // tabs and court are written separately, so a point on the other court doesn't redraw this one
+  if(!$('#courtbody')){const box=$('#oncourt');box.innerHTML='<div id="ctabsbox" class="ctabsbox"></div><div id="courtbody"></div>';box._h=null;}
   const tabs=`<div class="ctabs" role="group" aria-label="Court">${[0,1].map(i=>{const c=C[i];return `<button class="ctab" id="ctab-${i}" data-act="viewcourt" data-court="${i}" aria-pressed="${viewCourt===i}"><b>Court ${i+1}</b><span class="num">${c?`${c.sa}–${c.sb}`:'Free'}</span></button>`;}).join('')}</div>`;
   const c=C[viewCourt],busy=C.filter(Boolean).length;
   let body;
   if(c)body=courtCard(c,c,viewCourt);
   else if(state.target-state.history.length-busy<=0)body=`<div class="donecard"><p><b>No more games planned.</b> ${busy?'The other court is still playing.':`All ${state.history.length} games are done.`} Add another if there's time left on the court.</p><button class="btn primary" data-act="more">Add one more game</button></div>`;
   else{const w=waiting().length;body=`<div class="donecard"><p><b>Court ${viewCourt+1} is free.</b> The next game needs 4 players who aren't on the other court, and ${w===0?'nobody is':w===1?'only 1 is':`only ${w} are`} free. It starts when the other court finishes or someone stops skipping.</p></div>`;}
-  el.innerHTML=tabs+body;
+  const live=sync?`<p class="livebar ${sync.online?'':'off'}"><span class="dotlive"></span>${sync.online?'Live':'Offline, catching up when the signal is back'} · ${showCode(sync.code)} · ${sync.score==='both'?'this phone scores both courts':sync.score==='none'?'this phone is watching':`this phone scores Court ${sync.score+1}`}</p>`:'';
+  out('#ctabsbox').innerHTML=tabs+live;out('#courtbody').innerHTML=body;
   courtTimeUp=C.map(c=>c?timeIsUp(c):false).join();
 }
 // Two courts: everyone here, where they are, and a tap to skip their next game.
@@ -928,7 +955,7 @@ function renderWho(){
   const sec=$('#whosec');if(!sec)return;
   sec.hidden=!twoC();if(!twoC())return;
   const on={};state.courts.forEach((c,i)=>{if(c)[...c.a,...c.b].forEach(id=>on[id]=i+1);});
-  $('#who').innerHTML=`<p class="muted">Tap a name to skip their next game, and again to bring them back.</p>
+  out('#who').innerHTML=`<p class="muted">Tap a name to skip their next game, and again to bring them back.</p>
   <div class="roster">${state.players.filter(p=>p.here).map(p=>`<button class="tog ${p.rest?'':'on'}" data-act="rest" data-id="${p.id}" aria-pressed="${!!p.rest}"><b>${p.id}</b><span class="st">${on[p.id]?`Court ${on[p.id]}${p.rest?', then skip':''}`:p.rest?'Skipping':'Waiting'}</span></button>`).join('')}</div>`;
 }
 let courtTimeUp='false';
@@ -947,7 +974,7 @@ function renderNext(){
   // two courts show only the next few: the order changes as the courts finish at different times
   const two=twoC(),all=two?state.plan:state.plan.slice(1),rest=two?all.slice(0,6):all,base=state.history.length+(two?state.courts.filter(Boolean).length+1:2);
   $('#nextsec').hidden=!rest.length;
-  $('#next').innerHTML=`<ol class="queue">${rest.map((g,i)=>`<li><span class="gno">G${base+i}</span>
+  out('#next').innerHTML=`<ol class="queue">${rest.map((g,i)=>`<li><span class="gno">G${base+i}</span>
     <span class="match"><b>${pair(g.a)}</b><span class="v">v</span><b>${pair(g.b)}</b></span>
     <span class="sit">${two?(i===0?'On the next free court':''):sitting(g).length?'Sits: '+sitting(g).join(', '):'Everyone plays'}</span></li>`).join('')}</ol>
     ${two?`<p class="note">${all.length>rest.length?`And ${gamesLeft()-state.courts.filter(Boolean).length-rest.length} more after these. `:''}This order can change: each time a court finishes, its next game is picked from whoever is free.</p>`:''}`;
@@ -964,7 +991,7 @@ function renderStandings(){
   const wr=r=>r.P?winRate(r):-1,pw=r=>r.pf+r.pa?r.pf/(r.pf+r.pa):0,pd=r=>r.P?(r.pf-r.pa)/r.P:0;
   list.sort((x,y)=>wr(y)-wr(x)||pw(y)-pw(x)||pd(y)-pd(x)||x.id.localeCompare(y.id));
   const any=state.history.length>0,dr=anyDraws();
-  $('#standings').innerHTML=`<div class="tablebox"><table class="stand"><thead><tr><th>#</th><th>Player</th><th><abbr title="Played">P</abbr></th><th><abbr title="Won">W</abbr></th>${dr?'<th><abbr title="Drawn">D</abbr></th>':''}<th><abbr title="Lost">L</abbr></th><th><abbr title="Points for">PF</abbr></th><th><abbr title="Points against">PA</abbr></th><th><abbr title="Point difference">PD</abbr></th><th>Pts won %</th></tr></thead><tbody>
+  out('#standings').innerHTML=`<div class="tablebox"><table class="stand"><thead><tr><th>#</th><th>Player</th><th><abbr title="Played">P</abbr></th><th><abbr title="Won">W</abbr></th>${dr?'<th><abbr title="Drawn">D</abbr></th>':''}<th><abbr title="Lost">L</abbr></th><th><abbr title="Points for">PF</abbr></th><th><abbr title="Points against">PA</abbr></th><th><abbr title="Point difference">PD</abbr></th><th>Pts won %</th></tr></thead><tbody>
     ${list.map((r,i)=>{const d=r.pf-r.pa;return `<tr class="${any&&i===0&&r.P?'top':''}"><td>${r.P?i+1:'–'}</td><td>${r.id}</td><td>${r.P}</td><td>${r.W}</td>${dr?`<td>${r.D}</td>`:''}<td>${r.P-r.W-r.D}</td><td>${r.pf}</td><td>${r.pa}</td><td class="${d>0?'pos':d<0?'neg':''}">${d>0?'+':''}${d}</td><td>${r.P?Math.round(pw(r)*100)+'%':'–'}</td></tr>`}).join('')}
   </tbody></table></div>
   <p class="note">P played, W won${dr?', D drawn':''}, L lost, PF points for, PA points against, PD point difference. Everyone gets their pair's points each game. Ranked by win %${dr?' (a draw counts as half a win)':''}, then points won %, the share of all points played that their side won. That is fairer than total points, because longer games give everyone more points and some people play one game more.</p>`;
@@ -1076,12 +1103,12 @@ function archetypes(){
 }
 function renderChars(){
   const list=archetypes();
-  $('#chars').innerHTML=list.length?`<ul class="chars">${list.map(c=>`<li><span class="cn">${c.id}</span><div><div class="ct">${c.title}</div><p class="cw">${c.why}</p></div></li>`).join('')}</ul>
+  out('#chars').innerHTML=list.length?`<ul class="chars">${list.map(c=>`<li><span class="cn">${c.id}</span><div><div class="ct">${c.title}</div><p class="cw">${c.why}</p></div></li>`).join('')}</ul>
   <p class="note">Earned from tonight's results, one award each. They update as games are added.</p>`:'<p class="muted">Everyone gets an award after a couple of games.</p>';
 }
 function renderStats(){
-  const el=$('#stats'),H=state.history;
-  if(!H.length){el.innerHTML='<p class="muted">Highlights appear after the first finished game.</p>';$('#statsdetail').innerHTML='<p class="muted">Stats appear after the first finished game.</p>';return;}
+  const el=out('#stats'),H=state.history;
+  if(!H.length){el.innerHTML='<p class="muted">Highlights appear after the first finished game.</p>';out('#statsdetail').innerHTML='<p class="muted">Stats appear after the first finished game.</p>';return;}
   const {S,pairs,vs}=computeStats();
   const pl=Object.values(S).filter(r=>r.P);
   pl.forEach(r=>{r.wr=winRate(r);r.pfg=r.pf/r.P;r.pag=r.pa/r.P;r.pdg=(r.pf-r.pa)/r.P;r.pw=r.pf/(r.pf+r.pa||1);r.dw=r.dW+r.dL?r.dW/(r.dW+r.dL):-1;});
@@ -1126,7 +1153,7 @@ function renderStats(){
   el.innerHTML=`
   <p class="muted num">${n} game${n>1?'s':''} · average score ${avgW.toFixed(1)}–${avgL.toFixed(1)}${deuceOn?` · ${deuceN} went to deuce`:''}${drawN?` · ${drawN} draw${drawN>1?'s':''}`:''}</p>
   <div class="tiles">${tiles.map(([l,v,u,w])=>`<div class="tile"><span class="tl">${l}</span><span class="tv">${v}${u?`<span class="tu">${u}</span>`:''}</span><span class="tw">${w}</span></div>`).join('')}</div>`;
-  $('#statsdetail').innerHTML=`
+  out('#statsdetail').innerHTML=`
   <div class="tablebox"><table class="stat"><thead><tr>${cols.map(([key,lab])=>`<th aria-sort="${k===key?(d>0?'ascending':'descending'):'none'}"><button class="sortb" data-act="sort" data-k="${key}">${lab}${k===key?(d>0?' ▲':' ▼'):''}</button></th>`).join('')}<th class="form">Form</th></tr></thead><tbody>
   ${rows.map(r=>`<tr class="${r.id===statPlayer?'selrow':''}"><td><button class="pbtn" data-act="statp" data-id="${r.id}">${r.id}</button></td><td>${r.P}</td><td>${Math.round(r.wr*100)}%</td><td>${Math.round(r.pw*100)}%</td><td>${r.pfg.toFixed(1)}</td><td>${r.pag.toFixed(1)}</td><td class="${r.pdg>0?'pos':r.pdg<0?'neg':''}">${sgn(r.pdg)}</td>${deuceOn?`<td>${r.dW+r.dL?`${r.dW}–${r.dL}`:'–'}</td>`:''}${anyCr?`<td>${r.crG?r.crt:'–'}</td><td>${r.crTeam?Math.round(r.crs*100)+'%':'–'}</td>`:''}<td class="form">${spark(r.form,maxM)}</td></tr>`).join('')}
   </tbody></table></div>
@@ -1172,10 +1199,10 @@ function renderPairs(){
     summary+=`<div class="callout"><p>${missing.length} pair${missing.length>1?'s':''} won't partner in the ${state.target} games planned: ${missing.join(', ')}.</p>
       <button class="btn ghost" data-act="settarget" data-n="${need}">Plan ${need} games</button></div>`;
   }else if(total){summary+='<p class="muted">Everyone partners everyone in this plan.</p>';}
-  $('#pairs').innerHTML=summary+html+`<div class="legend"><span><span class="dot full"></span>Played together</span><span><span class="dot ring"></span>Coming up</span><span><span class="dot miss"></span>${twoC()?'Not planned yet':'Not in the plan'}</span></div>`;
+  out('#pairs').innerHTML=summary+html+`<div class="legend"><span><span class="dot full"></span>Played together</span><span><span class="dot ring"></span>Coming up</span><span><span class="dot miss"></span>${twoC()?'Not planned yet':'Not in the plan'}</span></div>`;
 }
 function renderRoster(){
-  const el=$('#roster');
+  const el=out('#roster');
   if(!editing){
     el.innerHTML=`<p class="muted">Set each player's level and mark who's here. Changes re-plan the games after the one on court.</p>
     <div class="plist">${state.players.map((p,i)=>`<div class="prow ${p.here?'':'away'}">
@@ -1244,8 +1271,8 @@ function saveRoster(){
 }
 function renderResults(){
   const h=state.history;
-  if(!h.length){$('#gamelist').innerHTML='<p class="muted">Finished games show up here.</p>';return;}
-  $('#gamelist').innerHTML=`<ol class="results">${h.map((g,i)=>({g,i})).reverse().map(({g,i})=>{
+  if(!h.length){out('#gamelist').innerHTML='<p class="muted">Finished games show up here.</p>';return;}
+  out('#gamelist').innerHTML=`<ol class="results">${h.map((g,i)=>({g,i})).reverse().map(({g,i})=>{
     const aw=g.sa>g.sb,dr=g.sa===g.sb;
     return `<li><span class="gno">G${i+1}</span><span class="line"><span class="${dr?'':aw?'w':'l'}">${pair(g.a)}</span><span class="sc">${g.sa}–${g.sb}</span><span class="${dr?'':aw?'l':'w'}">${pair(g.b)}</span>${dr||g.timed?`<span class="ts"> · ${dr?'draw':'on time'}</span>`:''}${g.court?`<span class="ts"> · Court ${g.court}</span>`:''}</span>${i===h.length-1?'<button class="btn ghost" data-act="undo">Undo game</button>':''}</li>`}).join('')}</ol>`;
 }
@@ -1254,7 +1281,7 @@ const stepHTML=(k,val,decDis,incDis,lab)=>`<div class="stepper"><button class="s
 const segHTML=(k,opts,cur,lab,dis,act='ruleset')=>`<div class="seg" role="group" aria-label="${lab}">${opts.map(([v,t])=>`<button id="${k}-${v}" data-act="${act}" data-k="${k}" data-v="${v}" aria-pressed="${cur===v}" ${dis?'disabled':''}>${t}</button>`).join('')}</div>`;
 function renderMode(){
   const r=R(),pre=PRESETS.find(p=>Object.entries(p.r).every(([k,v])=>r[k]===v)),lk=modeLocked();
-  $('#mode').innerHTML=`
+  out('#mode').innerHTML=`
   ${lk?`<p class="lockednote">Game ${state.history.length+1} is in progress, so the game mode is locked. Finish it or reset its score to change the rules.</p>`:''}
   <div class="pickrow">${PRESETS.map(p=>`<button class="chip ${pre&&pre.id===p.id?'sel':''}" id="preset-${p.id}" data-act="preset" data-id="${p.id}" aria-pressed="${!!pre&&pre.id===p.id}" ${lk?'disabled':''}>${p.label}</button>`).join('')}</div>
   <p class="rulesum">${rulesSentence()}</p>
@@ -1267,10 +1294,10 @@ function renderMode(){
 }
 // ---------- courts ----------
 function renderCourtsSet(){
-  const el=$('#courtsset');if(!el)return;
+  const el=out('#courtsset');
   const r=R(),n=state.players.filter(p=>p.here).length,lk=modeLocked();
   el.innerHTML=`
-  ${segHTML('courts',[['1','1 court'],['2','2 courts']],String(r.courts),'Courts',lk,'courts')}
+  ${segHTML('courts',[['1','1 court'],['2','2 courts']],String(r.courts),'Courts',lk||!!sync,'courts')}
   <p class="note">${r.courts===2?`Two games at once, for ${MIN_TWO} to ${MAX_TWO} players. Each time a court finishes, its next game is picked from the players who aren't on the other court, so whoever has waited longest goes on.`:`One game at a time, for up to ${MAX_ONE} players. Two courts take ${MIN_TWO} to ${MAX_TWO}${n<MIN_TWO?`, and need at least ${MIN_TWO} players here`:''}.`}${lk?' The games on court have started, so finish or reset them to change this.':''}</p>`;
 }
 const minTarget=()=>state.history.length+(twoC()?state.courts.filter(Boolean).length:0);
@@ -1282,7 +1309,7 @@ const minTarget=()=>state.history.length+(twoC()?state.courts.filter(Boolean).le
 function renderMatch(){
   const r=R(),here=state.players.filter(p=>p.here),lv=here.map(p=>p.level||2);
   const mixed=here.length>0&&Math.max(...lv)>Math.min(...lv),even=r.pairing==='even';
-  $('#match').innerHTML=`
+  out('#match').innerHTML=`
   <div class="setcol"><div><b>What comes first</b><p class="muted">${even?'Even games: the two sides of each game add up to about the same level, give or take one.':'Mix everyone: every pair partners at least once, and everyone plays the same number of games.'}</p></div>${segHTML('pairing',[['mix','Mix everyone'],['even','Even games']],r.pairing,'What comes first',false,'pairing')}</div>
   <p class="note">${!mixed?'Everyone here is at the same level, so this makes no difference tonight.':even?'No game will be badly one-sided, and a couple may still be a level apart. The price: a partnership or two can go unplayed, game counts can end up 2 apart, and the strongest players face each other more than they would otherwise.':'A few games will be uneven: once the two weakest players partner, whoever they face is stronger. The planner keeps those to a minimum.'}</p>
   <p class="note">Changing this re-plans the games after the one on court.</p>`;
@@ -1291,10 +1318,10 @@ function renderMatch(){
 const CHAR_INFO=[['The Final Boss','Top of the standings'],['Giant Killer',"Beat the night's winner"],['Robbed by the Scoreboard','Won far more points than games'],['Ice in the Veins','Won games that went to deuce'],['On Fire','The longest winning streak, 3 or more'],['The Finisher',"Won the biggest share of their side's points personally"],['Points Machine','Scored the most points'],['The Wall','Conceded the fewest points a game'],['The Pendulum','Alternated wins and losses all night'],['Strong Finisher','A much better second half of the night'],['Out of the Blocks','A much better first half of the night'],['The Metronome','The steadiest margins'],['The Rollercoaster','The wildest swings between big wins and big losses'],['Iron Lungs','Played the most points'],['The First One On, The Last One Off','First or last on court tonight'],['The Social Butterfly, The Utility Player, The Workhorse, The Grafter, The Regular','When nothing else fits']];
 function renderAbout(){
   const n=state.players.filter(p=>p.here).length,G=gamesToPairAll(n);
-  $('#aboutbody').innerHTML=`
+  out('#aboutbody').innerHTML=`
   <section><h2>What this is</h2>
-    <p class="lead-in">Badminton Doubles plans and scores a night of badminton doubles for 4 to 10 people sharing one court.</p>
-    <p>It picks the pairs so everyone partners everyone, keeps score on one phone, and sums up the night with standings, stats and a title for each player.</p></section>
+    <p class="lead-in">Badminton Doubles plans and scores a night of badminton doubles for 4 to 10 people sharing one court, or 9 to 20 on two courts.</p>
+    <p>It picks the pairs so everyone partners everyone, keeps score on one phone (or one phone per court), and sums up the night with standings, stats and a title for each player.</p></section>
   <section><h2>How to use it</h2>
     <ol>
       <li><a href="#setup">Setup</a>: add or rename players, pick a game mode, check the session fits your booking, then tap <b>Start playing</b>.</li>
@@ -1304,6 +1331,11 @@ function renderAbout(){
   <section><h2>How the pairs are chosen</h2>
     <p>Each game uses two partnerships. With ${n} players there are ${n*(n-1)/2} possible pairs, so it takes ${G} games for everyone to partner everyone once. The app shares games out evenly and avoids anyone sitting out twice in a row where it can.</p>
     <p>If someone arrives late or leaves early, mark them in Setup. The games after the one on court are re-planned.</p></section>
+  <section><h2>Two courts</h2>
+    <p>Pick <b>2 courts</b> in <a href="#setup">Setup</a> to play two games at once. Each time a court finishes, its next game is picked there and then from the players who aren't on the other court, so whoever has waited longest goes on and new partners come first. The list under Up next is a forecast: it changes as the courts finish at different times.</p>
+    <p>On Play, switch between the courts at the top; each shows its live score. Under <b>Players</b>, tap someone who needs a break and they're left out of the next games until you tap them again.</p></section>
+  <section><h2>One phone per court</h2>
+    <p>In <a href="#setup">Setup</a> &gt; Live sharing, tap <b>Share this session</b> on one phone and join with the code on the other. Pick which court each phone scores. Every point shows up on both phones as it happens, and finished games land in everyone's results. If the signal drops, scoring carries on and catches up when it's back.</p></section>
   <section><h2>Levels</h2>
     <p>Each player picks a level in Setup: Beginner, Intermediate, Advanced or Pro. It can be their own view or the group's, and it only needs to be right relative to whoever is playing that night.</p>
     <p>Levels only decide who you play against. Games against the top level are shared out evenly, so the weakest player doesn't keep getting the strongest opponents, and the two sides of a game are matched so they add up to about the same level. If everyone is at the same level, this switches off. You can change a level at any time and the games after the one on court are re-planned.</p></section>
@@ -1325,7 +1357,7 @@ function renderAbout(){
     <p>Everyone gets one award from the night's results. Each award goes to one player only.</p>
     <dl>${CHAR_INFO.map(([t,d])=>`<dt>${t}</dt><dd>${d}</dd>`).join('')}</dl></section>
   <section><h2>Your data</h2>
-    <p>Everything stays in this browser on this phone. Nothing is uploaded. Clearing browser data or using a private window loses it, so use <b>Copy session</b> in Setup to keep a backup.</p>
+    <p>Everything stays in this browser on this phone. Nothing is uploaded unless you share a session live: then its names and scores are kept in the group's Firebase database under the join code until someone taps <b>End for everyone</b>. Clearing browser data or using a private window loses the copy on this phone, so use <b>Export to file</b> in Setup to keep a backup.</p>
     <p>If you add the website to your home screen, it also works without signal.</p></section>`;
 }
 // ---------- share results ----------
@@ -1343,7 +1375,7 @@ function shareText(){
 }
 function renderShare(){
   const b=$('#sharebtn');if(b)b.hidden=!state.history.length;
-  $('#share').innerHTML=shareFallback?`<div class="redit"><label class="muted" for="sharetext">Copying was blocked here. Select all of this text and copy it yourself:</label><textarea id="sharetext" class="pin ta" rows="8" readonly>${shareFallback}</textarea></div>`:'';
+  out('#share').innerHTML=shareFallback?`<div class="redit"><label class="muted" for="sharetext">Copying was blocked here. Select all of this text and copy it yourself:</label><textarea id="sharetext" class="pin ta" rows="8" readonly>${shareFallback}</textarea></div>`:'';
 }
 let resetArmed=false,resetT;
 function renderSession(){
@@ -1367,7 +1399,7 @@ function renderSession(){
     if(L>=3&&(!r.limit||L<r.limit))fixes.push(`<button class="btn ghost small" data-act="suggest" data-k="limit" data-v="${L}" ${lk}>${L}-min time limit</button>`);
     if(fits>0)fixes.push(`<button class="btn ghost small" data-act="settarget" data-n="${state.history.length+fits}">Plan ${state.history.length+fits} games</button>`);
   }
-  $('#session').innerHTML=`
+  out('#session').innerHTML=`
   <div class="planbox">
     <div class="planrow"><span class="tl">Each game</span><span><b class="num">about ${Math.round(gm)} min</b><span class="muted"> · ${capped?`${r.limit}-min limit (a full game to ${r.target} takes about ${Math.round(fullMin)} min)`:`${Math.round(ppg)} points at ${Math.round(pc.spp)} s a point${pc.n?`, your pace over ${pc.n} games`:''}`}, plus ${CHANGEOVER_MIN} min to swap</span></span></div>
     <div class="planrow"><span class="tl">Time</span><span><b class="num">${fmtDur(avail)}</b><span class="muted"> of games${running?' left':''} fits about ${fits}${k===2?' on two courts':''}</span></span></div>
@@ -1381,10 +1413,10 @@ function renderSession(){
   <div class="setrow"><div><b>Total games</b><p class="muted">Set it yourself, or use the buttons above.</p></div>
     <div class="stepper"><button class="step" id="tdec" data-act="tdec" aria-label="One game fewer" ${state.target<=min?'disabled':''}>−</button><output class="num">${state.target}</output><button class="step" id="tinc" data-act="tinc" aria-label="One game more">+</button></div></div>
   ${!state.started&&!state.history.length?`<div class="startcard"><p><b>Ready?</b> ${nHere} players, ${state.target} games${k===2?' on two courts':''}. ${rulesSentence()}</p><button class="btn primary full" id="startplay" data-act="startplay">Start playing</button></div>`:''}
-    <div class="setrow"><p class="muted">Clear all scores and start a new session. Players and game mode are kept.</p><button class="btn danger" id="reset" data-act="reset">${resetArmed?'Tap again to clear':'Reset session'}</button></div>`;
+    <div class="setrow"><p class="muted">${sync?'Sharing live: end the shared session in Live sharing before starting a new one.':'Clear all scores and start a new session. Players and game mode are kept.'}</p><button class="btn danger" id="reset" data-act="reset" ${sync?'disabled':''}>${resetArmed?'Tap again to clear':'Reset session'}</button></div>`;
 }
 let importing=false,importErr='',exportText='',exportNote='',pendingImport=null;
-function sessionData(){return {app:'thursday-doubles',v:5,date:state.date||ymd(sessionDay()),players:state.players.map(p=>({id:p.id,here:p.here,offset:p.offset||0,level:p.level||2})),history:state.history,target:state.target,rules:R()};}
+function sessionData(){return {app:'thursday-doubles',v:5,date:state.date||ymd(sessionDay()),players:state.players.map(p=>({id:p.id,here:p.here,offset:p.offset||0,level:p.level||2})),history:state.history.map(({k,...g})=>g),target:state.target,rules:R()};}
 function sessionText(){return JSON.stringify(sessionData());}
 // check a saved session; returns {err} or {d} without touching the current one
 function parseSession(txt){
@@ -1421,18 +1453,19 @@ function applySession(d){
 // ---------- export and import ----------
 function renderBackup(){
   const n=state.history.length,p=pendingImport;
-  $('#backup').innerHTML=`
+  out('#backup').innerHTML=`
   <p class="muted">Export saves this session as a file you can keep or open on another phone. ${n?`It has ${n} game${n>1?'s':''} from ${dayLabel()}.`:'There are no finished games yet.'}</p>
   <div class="ractions">
     <button class="btn ghost" id="exportfile" data-act="exportfile">Export to file</button>
-    <input type="file" id="importfile" class="vh" accept=".json,.txt,application/json,text/plain">
-    <label class="btn ghost" for="importfile">Import from file</label>
+    ${sync?'':`<input type="file" id="importfile" class="vh" accept=".json,.txt,application/json,text/plain">
+    <label class="btn ghost" for="importfile">Import from file</label>`}
   </div>
+  ${sync?'<p class="note">Importing is off while sharing live.</p>':''}
   ${p?`<div class="startcard" role="alert"><p><b>Load ${esc(p.name)}?</b> ${p.d.history.length} game${p.d.history.length===1?'':'s'}, ${p.d.players.length} players${p.when?`, ${p.when}`:''}. This replaces the session on this phone${n?`, including its ${n} game${n>1?'s':''}`:''}.</p>
     <div class="ractions"><button class="btn primary" id="importconfirm" data-act="importconfirm">Load session</button><button class="btn ghost" data-act="importdrop">Cancel</button></div></div>`:''}
   ${importErr&&!importing?`<p class="rerr" role="alert">${importErr}</p>`:''}
   ${exportNote?`<p class="muted">${exportNote}</p>`:''}
-  <div class="ractions"><button class="btn ghost small" id="exportbtn" data-act="export">Copy as text</button><button class="btn ghost small" id="importbtn" data-act="importopen" aria-expanded="${importing}">Paste text</button></div>
+  <div class="ractions"><button class="btn ghost small" id="exportbtn" data-act="export">Copy as text</button>${sync?'':`<button class="btn ghost small" id="importbtn" data-act="importopen" aria-expanded="${importing}">Paste text</button>`}</div>
   ${exportText?`<div class="redit"><label class="muted" for="exporttext">Select all of this text and copy it yourself:</label><textarea id="exporttext" class="pin ta" rows="4" readonly>${esc(exportText)}</textarea></div>`:''}
   ${importing?`<form id="importform" class="redit" novalidate><label class="muted" for="importtext">Paste a copied session. Loading it replaces the session on this phone.</label>
     <textarea id="importtext" class="pin ta" rows="4" placeholder="Paste here"></textarea>
@@ -1458,6 +1491,235 @@ function loadPending(){
   const p=pendingImport;if(!p)return;pendingImport=null;importErr='';
   applySession(p.d);save();render();goTab(state.plan.length?'play':'results');
   toast(`Loaded ${state.history.length} games for ${state.players.length} players.`);
+}
+
+// ---------- live sharing: one session, a phone for each court (Firebase Realtime Database) ----------
+// Each phone keeps its own copy of the session, as before, and mirrors it to the database under a join
+// code. The plan is never stored there: the planner gives the same games from the same session, so
+// every phone works out "up next" for itself. What is stored:
+//   sessions/CODE/meta      {created, by}
+//   sessions/CODE/setup     players, rules, target, started, clockStart, date
+//   sessions/CODE/courts    c0 and c1: the game on each court with its score, missing when it is free
+//   sessions/CODE/history   finished games, one entry each, in the order they finished
+//   sessions/CODE/devices   the phones taking part, and which court each one scores
+// A phone only fills and scores the courts it is set to score. Putting a game on a court goes through
+// a transaction that fails if anyone in it is on the other court by then, or if the other phone has
+// changed that court meanwhile; the phone then re-plans from the fresh session and tries again.
+//
+// Fill this in from your Firebase project (README, "Live sharing"). With no apiKey, sharing is off.
+const FIREBASE_CONFIG={apiKey:'',authDomain:'',databaseURL:'',projectId:'',appId:''};
+const FIREBASE_SDK='https://www.gstatic.com/firebasejs/13.5.1/';
+const CODE_CHARS='ABCDEFGHJKMNPQRSTUVWXYZ23456789',SHARE_KEY=KEY+'-share';
+// tests can point the app at a local database stand-in
+const fbSetup=()=>(typeof window!=='undefined'&&window.DOUBLES_FIREBASE)||{config:FIREBASE_CONFIG};
+const shareReady=()=>!!fbSetup().config.apiKey;
+let sync=null,fb=null,liveMsg='',liveErr='',joinOpen=false,endArmed=false,endT,pushQueued=false;
+// which courts this phone scores: 'both', 0, 1 or 'none'
+const canScore=i=>!sync||sync.score==='both'||sync.score===i;
+const showCode=c=>c?c.slice(0,4)+' '+c.slice(4):'';
+function newCode(){const a=new Uint32Array(8);crypto.getRandomValues(a);return [...a].map(x=>CODE_CHARS[x%CODE_CHARS.length]).join('');}
+async function loadFirebase(){
+  if(fb)return fb;
+  const S=fbSetup(),[appM,authM,dbM]=await Promise.all(['app','auth','database'].map(n=>import(FIREBASE_SDK+`firebase-${n}.js`)));
+  const app=appM.initializeApp(S.config,'doubles-live'),db=dbM.getDatabase(app);
+  if(S.emulator){const [h,p]=S.emulator.split(':');dbM.connectDatabaseEmulator(db,h,+p);}
+  // anonymous sign-in: nobody makes an account, but the database rules can still require a signed-in phone
+  const cred=await authM.signInAnonymously(authM.getAuth(app));
+  fb={...dbM,db,uid:cred.user.uid};
+  return fb;
+}
+// Firebase drops empty arrays and nulls and sorts keys, so both sides are compared in that shape
+function clean(x){
+  if(Array.isArray(x))return x.map(clean);
+  if(x&&typeof x==='object'){const o={};for(const k of Object.keys(x).sort()){const v=clean(x[k]);if(v===null||v===undefined||(Array.isArray(v)&&!v.length))continue;o[k]=v;}return o;}
+  return x===undefined?null:x;
+}
+const str=x=>JSON.stringify(clean(x));
+// Firebase keys can't hold a dot, and names can, so credits travel as [name, points] pairs
+const histFb=g=>clean({a:g.a,b:g.b,sa:g.sa,sb:g.sb,t:g.t,to:g.to,dz:g.dz===false?false:null,timed:g.timed||null,court:g.court||null,cr:g.cr?Object.entries(g.cr):null});
+const histLocal=(k,e)=>{const g={a:e.a,b:e.b,sa:e.sa,sb:e.sb,t:e.t||0,k};if(e.to)g.to=e.to;if(e.dz===false)g.dz=false;if(e.timed)g.timed=true;if(e.court)g.court=e.court;if(Array.isArray(e.cr)&&e.cr.length)g.cr=Object.fromEntries(e.cr);return g;};
+const courtFb=c=>c?clean({a:c.a,b:c.b,sa:c.sa,sb:c.sb,log:(c.log||[]).map(e=>({s:e.s,by:e.by||null})),start:c.start||null,at:c.at}):null;
+const courtLocal=c=>c&&Array.isArray(c.a)&&Array.isArray(c.b)?{a:c.a,b:c.b,sa:c.sa||0,sb:c.sb||0,log:(c.log||[]).map(e=>({s:e.s,by:e.by||null})),start:c.start||undefined,at:c.at||0}:null;
+const setupFb=s=>clean({players:s.players.map(p=>({id:p.id,here:p.here,offset:p.offset||0,level:p.level||2,rest:p.rest||null})),rules:s.rules,target:s.target,started:!!s.started,clockStart:s.clockStart||null,date:s.date||null});
+// Anyone with the code can write to a session, so what comes back is checked like an imported file:
+// names must be valid player names (they end up in the page), games must name four different players
+// from the list, scores must be whole numbers. Anything else is dropped.
+function fromRemote(v){
+  const su=v.setup||{},seen=new Set(),num=(x,lo,hi)=>Number.isInteger(x)&&x>=lo&&x<=hi;
+  const players=(Array.isArray(su.players)?su.players:Object.values(su.players||{})).filter(p=>p&&typeof p.id==='string'&&NAME_RE.test(p.id)&&!seen.has(p.id)&&seen.add(p.id)).slice(0,MAX_PLAYERS)
+    .map(p=>{const o={id:p.id,here:p.here!==false,offset:num(p.offset,0,99)?p.offset:0,level:[1,2,3,4].includes(p.level)?p.level:2};if(p.rest===true)o.rest=true;return o;});
+  const ids=new Set(players.map(p=>p.id));
+  const okGame=g=>g&&Array.isArray(g.a)&&Array.isArray(g.b)&&g.a.length===2&&g.b.length===2&&new Set([...g.a,...g.b]).size===4&&[...g.a,...g.b].every(x=>ids.has(x))&&num(g.sa,0,99)&&num(g.sb,0,99);
+  const H=v.history||{},history=Object.keys(H).sort().map(k=>histLocal(k,H[k])).filter(okGame).map(g=>{
+    if(g.cr){const c={};for(const k in g.cr)if(ids.has(k)&&num(g.cr[k],1,99))c[k]=g.cr[k];if(Object.keys(c).length)g.cr=c;else delete g.cr;}
+    if(!num(g.to,3,50))delete g.to;if(g.court!==1&&g.court!==2)delete g.court;g.t=+g.t||0;return g;});
+  const C=v.courts||{},court=x=>{const c=courtLocal(x);if(!okGame(c))return null;c.log=c.log.filter(e=>e.s==='a'||e.s==='b').map(e=>({s:e.s,by:ids.has(e.by)?e.by:null}));c.at=+c.at||0;if(c.start)c.start=+c.start||undefined;return c;};
+  return {players,history,courts:[court(C.c0),court(C.c1)],target:num(su.target,0,999)?su.target:history.length,rules:sanitizeRules(su.rules),started:!!su.started,clockStart:+su.clockStart||null,date:typeof su.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(su.date)?su.date:undefined};
+}
+// what the database holds, as compared strings: the base every change is worked out against
+// (taken from the checked copy, so it matches this phone's state exactly after a database change)
+function syncedFrom(v){
+  if(!v||!v.setup)return {setup:str(null),setupRaw:null,courts:[str(null),str(null)],courtsRaw:[null,null],hist:{}};
+  const s=fromRemote(v),su=setupFb(s),cs=s.courts.map(courtFb);
+  return {setup:str(su),setupRaw:su,courts:cs.map(str),courtsRaw:cs,hist:Object.fromEntries(s.history.map(g=>[g.k,str(histFb(g))]))};
+}
+const planKey=s=>str({p:s.players,h:s.history.map(g=>[g.a,g.b]),c:s.courts.map(c=>c&&[c.a,c.b,c.at]),t:s.target,r:s.rules.pairing});
+function saveShare(){try{localStorage.setItem(SHARE_KEY,JSON.stringify({code:sync.code,score:sync.score,synced:sync.synced}));}catch(e){}}
+// After each local change: send what differs from the database copy.
+function queuePush(){if(pushQueued)return;pushQueued=true;setTimeout(()=>{if(!pushQueued)return;pushQueued=false;syncPush();},0);}
+function syncPush(){
+  if(!sync||!sync.ready||!fb)return;
+  const {ref,child,update,remove,push,runTransaction}=fb,root=ref(fb.db,'sessions/'+sync.code),base=sync.synced;
+  // finished games: new ones are added together with freeing their court; an undone one is removed
+  const keys=new Set(state.history.filter(g=>g.k).map(g=>g.k));
+  for(const k of Object.keys(base.hist))if(!keys.has(k)){remove(child(root,'history/'+k));delete base.hist[k];}
+  for(const g of state.history){
+    if(!g.k){
+      g.k=push(child(root,'history')).key;
+      const u={['history/'+g.k]:histFb(g)};if(g.court)u['courts/c'+(g.court-1)]=null;
+      update(root,u);base.hist[g.k]=str(histFb(g));
+      if(g.court){base.courts[g.court-1]=str(null);base.courtsRaw[g.court-1]=null;}
+    }else if(base.hist[g.k]&&base.hist[g.k]!==str(histFb(g))){update(root,{['history/'+g.k]:histFb(g)});base.hist[g.k]=str(histFb(g));}
+  }
+  // players and settings: write only the settings and players this phone changed, each at its own
+  // path, so two phones changing different players at the same moment both keep their change
+  const mine=setupFb(state);
+  if(str(mine)!==base.setup){
+    const was=base.setupRaw||{},u={},ids=p=>(p||[]).map(x=>x.id).join('|');
+    for(const k of ['rules','target','started','clockStart','date'])if(str(mine[k])!==str(was[k]))u['setup/'+k]=mine[k]??null;
+    if(ids(mine.players)!==ids(was.players))u['setup/players']=mine.players;
+    else mine.players.forEach((p,i)=>{if(str(p)!==str(was.players[i]))u['setup/players/'+i]=p;});
+    if(Object.keys(u).length)update(root,u);
+    base.setup=str(mine);base.setupRaw=mine;
+  }
+  // courts: a new score on the same game is a plain write (only the phone scoring a court writes its
+  // points, and a transaction per point queues up retries when points come fast); a different game
+  // on a court is a transaction, checked against the other court
+  for(const i of [0,1]){
+    const c=courtFb(state.courts[i]);
+    if(str(c)===base.courts[i])continue;
+    const was=base.courtsRaw[i],same=c&&was&&c.at===was.at&&str([c.a,c.b])===str([was.a,was.b]);
+    if(same)fb.set(child(root,'courts/c'+i),c).catch(()=>{});
+    else runTransaction(child(root,'courts'),cur=>{
+      cur=cur||{};const rc=cur['c'+i],o=cur['c'+(1-i)];
+      if(rc&&(!was||rc.at!==was.at))return;
+      if(c&&o&&[...o.a,...o.b].some(id=>c.a.includes(id)||c.b.includes(id)))return;
+      if(c)cur['c'+i]=c;else delete cur['c'+i];
+      return cur;
+    }).then(r=>{if(!r.committed&&sync)sync.lastFill='';}).catch(()=>{});
+    base.courts[i]=str(c);base.courtsRaw[i]=c;
+  }
+  saveShare();
+}
+// Each database change: take the session as the database has it, keep this phone's plan if nothing it
+// depends on changed, and put games on any free court this phone scores.
+// Several changes in one moment are applied once, with the latest value (which can be null: no session).
+// Changes made on this phone that haven't gone up yet go first, or the older value would wipe them;
+// sending them raises a newer value straight away, and that one is applied instead.
+let applyQueued,applyPending=false;
+function onRemote(v){applyQueued=v;if(applyPending)return;applyPending=true;setTimeout(flushRemote,0);}
+function flushRemote(){
+  applyPending=false;
+  if(pushQueued){pushQueued=false;syncPush();}
+  if(applyPending)return;
+  applyRemote(applyQueued);
+}
+function applyRemote(v){
+  if(!sync)return;
+  if(!v||!v.setup){
+    if(sync.joining){liveErr=`No session with the code ${showCode(sync.code)}. Check it on the other phone.`;stopSharing(true);render();return;}
+    stopSharing(true);toast('The shared session has ended. Its games stay on this phone.');render();return;
+  }
+  const prev=state,s=fromRemote(v);
+  state={...s,plan:prev&&prev.plan||[],cur:{sa:0,sb:0,log:[]}};
+  if(!twoC())state.rules.courts=2;
+  if(sync.joining){sync.joining=false;registerDevice();}
+  sync.synced=syncedFrom(v);sync.ready=true;
+  const devs=v.devices||{};sync.devices=devs;
+  const k=planKey(state);if(k!==sync.planKey||!state.plan.length){state.plan=plan2();sync.planKey=k;}
+  try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}
+  saveShare();render();
+  autoFill();
+}
+function autoFill(){
+  if(!sync||!sync.ready)return;
+  const busy=state.courts.filter(Boolean).length;
+  if(state.target-state.history.length-busy<=0||waiting().length<4)return;
+  for(const i of [0,1]){
+    if(state.courts[i]||!canScore(i))continue;
+    const tag=planKey(state)+i;if(sync.lastFill===tag)continue;sync.lastFill=tag;
+    fillCourts(state,i);save();render();
+  }
+}
+async function startSharing(code,joining){
+  liveErr='';liveMsg=joining?'Joining…':'Connecting…';render();
+  try{await loadFirebase();}catch(e){liveMsg='';liveErr="Couldn't reach live sharing. Check the phone has signal, and that the Firebase settings and Anonymous sign-in are set up (see the README).";render();return false;}
+  const {ref,child,set,onValue,serverTimestamp}=fb,root=ref(fb.db,'sessions/'+code);
+  const saved=(()=>{try{return JSON.parse(localStorage.getItem(SHARE_KEY)||'null');}catch(e){return null;}})();
+  sync={code,score:joining?'none':'both',ready:false,joining,synced:syncedFrom(null),unsub:[],devices:{},online:false,planKey:'',lastFill:''};
+  // back after a reload: carry on from the last copy seen, so changes made offline still go up
+  if(saved&&saved.code===code&&saved.synced){sync.score=saved.score??sync.score;sync.synced=saved.synced;sync.ready=!joining;}
+  if(!joining&&!(saved&&saved.code===code)){
+    // a new shared session from this phone's session
+    const hist={};for(const g of state.history){g.k=fb.push(child(root,'history')).key;hist[g.k]=histFb(g);}
+    const courts={};state.courts.forEach((c,i)=>{if(c)courts['c'+i]=courtFb(c);});
+    try{await set(root,clean({meta:{created:serverTimestamp(),by:fb.uid},setup:setupFb(state),courts,history:hist}));}
+    catch(e){state.history.forEach(g=>delete g.k);stopSharing(true);liveMsg='';liveErr="Couldn't start sharing: the database turned it down. Check its rules match database.rules.json (see the README).";render();return false;}
+    sync.ready=true;
+  }
+  if(!joining)registerDevice();
+  sync.unsub.push(onValue(root,s=>onRemote(s.val()),()=>{liveErr="This phone isn't allowed to read that session. Check the database rules (see the README).";stopSharing(true);render();}));
+  sync.unsub.push(onValue(ref(fb.db,'.info/connected'),s=>{if(!sync)return;sync.online=!!s.val();renderLive();renderCourt();}));
+  liveMsg='';saveShare();
+  if(sync.ready)queuePush();
+  render();return true;
+}
+// this phone in the session's device list, removed again when it disconnects
+function registerDevice(){
+  if(!sync||!fb)return;
+  const me=fb.ref(fb.db,`sessions/${sync.code}/devices/${fb.uid}`);
+  fb.set(me,{score:String(sync.score),seen:fb.serverTimestamp()}).catch(()=>{});
+  try{fb.onDisconnect(me).remove().catch(()=>{});}catch(e){}
+}
+function stopSharing(quiet){
+  if(!sync)return;
+  try{sync.unsub.forEach(f=>f());if(fb&&!quiet)fb.remove(fb.ref(fb.db,`sessions/${sync.code}/devices/${fb.uid}`));}catch(e){}
+  sync=null;joinOpen=false;try{localStorage.removeItem(SHARE_KEY);}catch(e){}
+}
+function setScoreCourts(v){
+  if(!sync)return;
+  sync.score=v;sync.lastFill='';saveShare();
+  if(fb)fb.set(fb.ref(fb.db,`sessions/${sync.code}/devices/${fb.uid}`),{score:String(v),seen:fb.serverTimestamp()});
+  render();autoFill();
+}
+// other phones that say they score the same court as this one
+function sharedCourtWarning(){
+  if(!sync||!fb||sync.score==='none')return '';
+  const mine=sync.score==='both'?['0','1']:[String(sync.score)];
+  const others=Object.entries(sync.devices||{}).filter(([u])=>u!==fb.uid).map(([,d])=>d&&d.score);
+  const both=mine.filter(c=>others.includes(c)||others.includes('both'));
+  return both.length?`Another phone is also scoring ${both.length===2?'both courts':`Court ${+both[0]+1}`}. Pick one court each so the scores don't clash.`:'';
+}
+function renderLive(){
+  const el=out('#live');
+  if(!shareReady()){el.innerHTML=`<p class="muted">Score each court on its own phone, live. This needs a free Firebase project set up once by whoever runs this site: see “Live sharing” in the README on GitHub.</p>`;return;}
+  if(!sync){
+    el.innerHTML=`<p class="muted">Score each court on its own phone. Every phone sees each point as it happens, and finished games land in everyone's results.${twoC()?'':' To share this phone\'s session, switch to two courts above first.'}</p>
+    ${liveMsg?`<p class="muted">${liveMsg}</p>`:''}${liveErr?`<p class="rerr" role="alert">${liveErr}</p>`:''}
+    <div class="ractions">${twoC()?'<button class="btn primary" id="sharestart" data-act="sharestart">Share this session</button>':''}<button class="btn ghost" id="joinopen" data-act="joinopen" aria-expanded="${joinOpen}">Join with a code</button></div>
+    ${joinOpen?`<div class="redit"><label class="muted" for="joincode">The code shown on the phone that's sharing. Joining replaces the session on this phone with the shared one.</label>
+      <input id="joincode" class="pin" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD 2345">
+      <div class="ractions"><button type="button" class="btn primary" id="joingo" data-act="joingo">Join</button><button type="button" class="btn ghost" data-act="joincancel">Cancel</button></div></div>`:''}`;
+    return;
+  }
+  const n=Object.keys(sync.devices||{}).length,w=sharedCourtWarning();
+  el.innerHTML=`<div class="planbox"><span class="tl">Join code</span><b class="code num" id="sharecode">${showCode(sync.code)}</b>
+    <p class="muted">${sync.ready?`${sync.online?'Live':'Offline: changes wait on this phone and go up when the signal is back'}${n?` · ${n} phone${n===1?'':'s'} connected`:''}`:liveMsg||'Connecting…'}</p></div>
+    ${liveErr?`<p class="rerr" role="alert">${liveErr}</p>`:''}
+    <div class="setcol"><div><b>This phone scores</b><p class="muted">The other courts show their live score here, read-only.</p></div>${segHTML('score',[['0','Court 1'],['1','Court 2'],['both','Both'],['none','Neither']],String(sync.score),'This phone scores',false,'scorecourts')}</div>
+    ${w?`<p class="lockednote">${w}</p>`:''}
+    <div class="ractions"><button class="btn ghost" data-act="sharestop">Stop sharing on this phone</button><button class="btn danger" id="shareend" data-act="shareend">${endArmed?'Tap again to end it for everyone':'End for everyone'}</button></div>
+    <p class="note">Stopping keeps every game on this phone. Ending removes the shared copy for every phone; each phone keeps its own games, so export one first if you want a file.</p>`;
 }
 
 // ---------- actions ----------
@@ -1596,6 +1858,7 @@ document.addEventListener('click',e=>{
   if(act==='courts'){
     const v=+b.dataset.v,r=R();if(![1,2].includes(v)||r.courts===v)return;
     if(modeLocked()){toast('Finish or reset the games on court first.');return;}
+    if(sync){toast('Stop sharing live first.');return;}
     if(v===2&&state.players.filter(p=>p.here).length<MIN_TWO){toast(`Two courts need at least ${MIN_TWO} players here.`);return;}
     if(v===1&&state.players.length>MAX_ONE){toast(`One court takes up to ${MAX_ONE} players. Remove some in Edit players first.`);return;}
     r.courts=v;sel=null;swapMode=false;viewCourt=0;state.cur={sa:0,sb:0,log:[]};state.courts=[null,null];
@@ -1618,6 +1881,27 @@ document.addEventListener('click',e=>{
     return;
   }
   if(act==='more'){state.target=minTarget()+1;replan('Added a game.');return;}
+  if(act==='sharestart'){
+    if(!twoC()){toast('Switch to two courts first.');return;}
+    endArmed=false;startSharing(newCode(),false).then(ok=>{if(ok)toast(`Sharing. On the other phone, open Setup > Live sharing and join with ${showCode(sync.code)}.`);});return;
+  }
+  if(act==='joinopen'){joinOpen=!joinOpen;liveErr='';renderLive();const i=$('#joincode');if(i&&i.focus)i.focus();return;}
+  if(act==='joincancel'){joinOpen=false;liveErr='';renderLive();return;}
+  if(act==='joingo'){
+    const code=(($('#joincode')||{}).value||'').toUpperCase().replace(/[\s-]/g,'');
+    if(code.length!==8||[...code].some(c=>!CODE_CHARS.includes(c))){liveErr='A join code is 8 letters and numbers, like ABCD 2345.';renderLive();return;}
+    joinOpen=false;viewCourt=0;
+    startSharing(code,true).then(ok=>{if(ok&&sync&&!sync.joining)toast('Joined. Pick which court this phone scores.');});return;
+  }
+  if(act==='scorecourts'){const v=b.dataset.v;setScoreCourts(v==='both'||v==='none'?v:+v);if(v==='0'||v==='1')viewCourt=+v;renderCourt();return;}
+  if(act==='takecourt'){const i=+b.dataset.court===1?1:0;if(!sync)return;setScoreCourts(sync.score==='none'?i:'both');toast(`This phone now scores ${sync.score==='both'?'both courts':`Court ${i+1}`}.`);return;}
+  if(act==='sharestop'){stopSharing(false);render();toast('Stopped sharing. Every game so far stays on this phone.');return;}
+  if(act==='shareend'){
+    if(!endArmed){endArmed=true;renderLive();clearTimeout(endT);endT=setTimeout(()=>{endArmed=false;renderLive();},3500);return;}
+    endArmed=false;clearTimeout(endT);
+    if(sync&&fb){const code=sync.code;stopSharing(true);fb.remove(fb.ref(fb.db,'sessions/'+code));}
+    render();toast('Shared session ended. Every game so far stays on this phone.');return;
+  }
   if(act==='settarget'){state.target=+b.dataset.n;replan(`Planned ${state.target} games.`);return;}
   if(act==='tinc'){state.target++;replan(`${state.target} games tonight.`);return;}
   if(act==='tdec'){state.target=Math.max(minTarget(),state.target-1);replan(`${state.target} games tonight.`);return;}
@@ -1724,6 +2008,8 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 function start(data){
   state=(data&&data.key===KEY&&data.state)||load()||initial();
   if(!state.courts)state.courts=[null,null];
+  // carry on sharing live after a reload
+  try{const s=JSON.parse(localStorage.getItem(SHARE_KEY)||'null');if(s&&s.code&&shareReady())setTimeout(()=>startSharing(s.code,false),0);}catch(e){}
   render();route();
 }
 if(typeof window!=='undefined'&&window.addEventListener){window.addEventListener('hashchange',route);window.addEventListener('popstate',route);}

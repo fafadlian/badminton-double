@@ -1,0 +1,10 @@
+{
+  "rules": {
+    "sessions": {
+      "$code": {
+        ".read": "auth != null && $code.matches(/^[A-HJKMNP-Z2-9]{8}$/)",
+        ".write": "auth != null && $code.matches(/^[A-HJKMNP-Z2-9]{8}$/) && (data.exists() || newData.child('meta/by').val() === auth.uid)"
+      }
+    }
+  }
+}
