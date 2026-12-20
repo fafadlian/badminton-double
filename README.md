@@ -106,7 +106,7 @@ A game start is when either court begins a game, so two starts is roughly one ga
 
 ## Live sharing
 
-One phone per court. In **Setup → Live sharing**, tap **Share this session** on one phone. On the other phone, tap **Join with a code** and type the 8-character code. Then pick which court each phone scores. Each phone shows the other court's score live, read-only, with a button to take it over.
+One phone per court. In **Setup → Live sharing**, tap **Share this session** on one phone. On the other phone, tap **Join with a code** and type the 8-character code. The joining phone takes Court 2 by itself and opens it; the sharing phone stays on **Both**, which means any court no other phone has picked, so it now scores Court 1. Change either under **This phone scores**. Each phone shows the other court's score live, read-only, with **Score it here** to take it over.
 
 - Finished games, breaks, arrivals and setting changes reach every phone.
 - If a phone loses signal, it keeps scoring. Its changes go up when the signal comes back, even after a reload.

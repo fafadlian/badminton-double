@@ -174,12 +174,13 @@ const same = async () => {
 const settle = async () => { for (let i = 0; i < 50; i++) { if (await same()) return true; await sleep(100); } return false; };
 ok(await settle(), 'A and B hold the same session');
 ok(await pb.evaluate(() => JSON.stringify(state.plan)) === await pa.evaluate(() => JSON.stringify(state.plan)), 'A and B plan the same games up next');
-// each phone takes a court
-await pa.click('#score-0'); await pb.click('#score-1');
+// joining takes the free court: B gets Court 2 and opens it, and A (on Both) gives Court 2 up
+ok(await pb.evaluate(() => sync.score === 1 && viewCourt === 1 && tab === 'play'), 'B takes Court 2 by itself and shows it');
 ok(await until(pa, () => Object.keys(sync.devices).length === 2), 'A sees two phones connected');
+ok(await until(pa, () => sync.score === 'both' && canScore(0) && !canScore(1)), 'A, on Both, hands Court 2 to B');
+ok(await until(pa, () => /picked, so this phone scores Court 1/.test(document.querySelector('#live').textContent)), 'A says it scores Court 1 now');
 await pa.click('#startplay').catch(() => {});
 await pa.evaluate(() => goTab('play')); await pb.evaluate(() => goTab('play'));
-ok(await pb.evaluate(() => viewCourt === 1), 'B shows Court 2 after picking it');
 ok(await pb.isVisible('#takecourt') === false, 'B can score Court 2');
 await pb.click('#ctab-0');
 ok(await pb.isVisible('#takecourt'), 'B sees Court 1 read-only with a take-over button');

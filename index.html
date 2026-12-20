@@ -946,7 +946,7 @@ function renderCourts2(){
   if(c)body=courtCard(c,c,viewCourt);
   else if(state.target-state.history.length-busy<=0)body=`<div class="donecard"><p><b>No more games planned.</b> ${busy?'The other court is still playing.':`All ${state.history.length} games are done.`} Add another if there's time left on the court.</p><button class="btn primary" data-act="more">Add one more game</button></div>`;
   else{const w=waiting().length;body=`<div class="donecard"><p><b>Court ${viewCourt+1} is free.</b> The next game needs 4 players who aren't on the other court, and ${w===0?'nobody is':w===1?'only 1 is':`only ${w} are`} free. It starts when the other court finishes or someone stops skipping.</p></div>`;}
-  const live=sync?`<p class="livebar ${sync.online?'':'off'}"><span class="dotlive"></span>${sync.online?'Live':'Offline, catching up when the signal is back'} · ${showCode(sync.code)} · ${sync.score==='both'?'this phone scores both courts':sync.score==='none'?'this phone is watching':`this phone scores Court ${sync.score+1}`}</p>`:'';
+  const live=sync?`<p class="livebar ${sync.online?'':'off'}"><span class="dotlive"></span>${sync.online?'Live':'Offline, catching up when the signal is back'} · ${showCode(sync.code)} · ${scoringText()}</p>`:'';
   out('#ctabsbox').innerHTML=tabs+live;out('#courtbody').innerHTML=body;
   courtTimeUp=C.map(c=>c?timeIsUp(c):false).join();
 }
@@ -1515,7 +1515,12 @@ const fbSetup=()=>(typeof window!=='undefined'&&window.DOUBLES_FIREBASE)||{confi
 const shareReady=()=>!!fbSetup().config.apiKey;
 let sync=null,fb=null,liveMsg='',liveErr='',joinOpen=false,endArmed=false,endT,pushQueued=false;
 // which courts this phone scores: 'both', 0, 1 or 'none'
-const canScore=i=>!sync||sync.score==='both'||sync.score===i;
+// Which courts this phone scores. "Both" means both courts except one that another connected phone
+// has picked for itself, so the phone that starts sharing (on Both) hands Court 2 over as soon as
+// a second phone joins and takes it, and gets it back if that phone leaves.
+const takenElsewhere=i=>!!sync&&!!fb&&Object.entries(sync.devices||{}).some(([u,d])=>u!==fb.uid&&d&&d.score===String(i));
+const canScore=i=>!sync||sync.score===i||(sync.score==='both'&&!takenElsewhere(i));
+const scoringText=()=>{const c=[0,1].filter(canScore);return c.length===2?'this phone scores both courts':c.length?`this phone scores Court ${c[0]+1}`:'this phone is watching';};
 const showCode=c=>c?c.slice(0,4)+' '+c.slice(4):'';
 function newCode(){const a=new Uint32Array(8);crypto.getRandomValues(a);return [...a].map(x=>CODE_CHARS[x%CODE_CHARS.length]).join('');}
 async function loadFirebase(){
@@ -1633,11 +1638,18 @@ function applyRemote(v){
   const prev=state,s=fromRemote(v);
   state={...s,plan:prev&&prev.plan||[],cur:{sa:0,sb:0,log:[]}};
   if(!twoC())state.rules.courts=2;
-  if(sync.joining){sync.joining=false;registerDevice();}
+  if(sync.joining){
+    // just joined: take a court no other phone has picked for itself, Court 2 first, and show it
+    sync.joining=false;sync.devices=v.devices||{};
+    const free=[1,0].find(i=>!takenElsewhere(i));sync.score=free===undefined?'none':free;
+    if(free!==undefined)viewCourt=free;
+    registerDevice();sync.justJoined=true;
+  }
   sync.synced=syncedFrom(v);sync.ready=true;
   const devs=v.devices||{};sync.devices=devs;
   const k=planKey(state);if(k!==sync.planKey||!state.plan.length){state.plan=plan2();sync.planKey=k;}
   try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}
+  if(sync.justJoined){sync.justJoined=false;goTab('play');toast(sync.score==='none'?'Joined. Both courts are taken, so this phone is watching. Change it in Setup > Live sharing.':`Joined. This phone scores Court ${sync.score+1}. Change it in Setup > Live sharing.`);}
   saveShare();render();
   autoFill();
 }
@@ -1693,12 +1705,10 @@ function setScoreCourts(v){
   render();autoFill();
 }
 // other phones that say they score the same court as this one
+// another phone that picked the same court as this one (Both gives way, so only a picked court clashes)
 function sharedCourtWarning(){
-  if(!sync||!fb||sync.score==='none')return '';
-  const mine=sync.score==='both'?['0','1']:[String(sync.score)];
-  const others=Object.entries(sync.devices||{}).filter(([u])=>u!==fb.uid).map(([,d])=>d&&d.score);
-  const both=mine.filter(c=>others.includes(c)||others.includes('both'));
-  return both.length?`Another phone is also scoring ${both.length===2?'both courts':`Court ${+both[0]+1}`}. Pick one court each so the scores don't clash.`:'';
+  if(!sync||!fb||sync.score==='none'||sync.score==='both')return '';
+  return takenElsewhere(sync.score)?`Another phone has also picked Court ${sync.score+1}. Pick one court each so the scores don't clash.`:'';
 }
 function renderLive(){
   const el=out('#live');
@@ -1716,7 +1726,7 @@ function renderLive(){
   el.innerHTML=`<div class="planbox"><span class="tl">Join code</span><b class="code num" id="sharecode">${showCode(sync.code)}</b>
     <p class="muted">${sync.ready?`${sync.online?'Live':'Offline: changes wait on this phone and go up when the signal is back'}${n?` · ${n} phone${n===1?'':'s'} connected`:''}`:liveMsg||'Connecting…'}</p></div>
     ${liveErr?`<p class="rerr" role="alert">${liveErr}</p>`:''}
-    <div class="setcol"><div><b>This phone scores</b><p class="muted">The other courts show their live score here, read-only.</p></div>${segHTML('score',[['0','Court 1'],['1','Court 2'],['both','Both'],['none','Neither']],String(sync.score),'This phone scores',false,'scorecourts')}</div>
+    <div class="setcol"><div><b>This phone scores</b><p class="muted">${sync.score==='both'?(()=>{const c=[0,1].filter(canScore);return `Both means any court no other phone has picked, so this phone scores ${c.length===2?'both courts':c.length?`Court ${c[0]+1}`:'neither'} right now.`;})():'The other court shows its live score here, read-only.'}</p></div>${segHTML('score',[['0','Court 1'],['1','Court 2'],['both','Both'],['none','Neither']],String(sync.score),'This phone scores',false,'scorecourts')}</div>
     ${w?`<p class="lockednote">${w}</p>`:''}
     <div class="ractions"><button class="btn ghost" data-act="sharestop">Stop sharing on this phone</button><button class="btn danger" id="shareend" data-act="shareend">${endArmed?'Tap again to end it for everyone':'End for everyone'}</button></div>
     <p class="note">Stopping keeps every game on this phone. Ending removes the shared copy for every phone; each phone keeps its own games, so export one first if you want a file.</p>`;
@@ -1891,10 +1901,10 @@ document.addEventListener('click',e=>{
     const code=(($('#joincode')||{}).value||'').toUpperCase().replace(/[\s-]/g,'');
     if(code.length!==8||[...code].some(c=>!CODE_CHARS.includes(c))){liveErr='A join code is 8 letters and numbers, like ABCD 2345.';renderLive();return;}
     joinOpen=false;viewCourt=0;
-    startSharing(code,true).then(ok=>{if(ok&&sync&&!sync.joining)toast('Joined. Pick which court this phone scores.');});return;
+    startSharing(code,true);return;
   }
   if(act==='scorecourts'){const v=b.dataset.v;setScoreCourts(v==='both'||v==='none'?v:+v);if(v==='0'||v==='1')viewCourt=+v;renderCourt();return;}
-  if(act==='takecourt'){const i=+b.dataset.court===1?1:0;if(!sync)return;setScoreCourts(sync.score==='none'?i:'both');toast(`This phone now scores ${sync.score==='both'?'both courts':`Court ${i+1}`}.`);return;}
+  if(act==='takecourt'){const i=+b.dataset.court===1?1:0;if(!sync)return;setScoreCourts(i);toast(`This phone now scores Court ${i+1}. Change it in Setup > Live sharing.`);return;}
   if(act==='sharestop'){stopSharing(false);render();toast('Stopped sharing. Every game so far stays on this phone.');return;}
   if(act==='shareend'){
     if(!endArmed){endArmed=true;renderLive();clearTimeout(endT);endT=setTimeout(()=>{endArmed=false;renderLive();},3500);return;}
