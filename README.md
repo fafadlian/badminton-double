@@ -218,7 +218,7 @@ Comeback Kid, Front Runner and Hot Streak read the order the points were won in.
 ## Using it at the court
 
 1. Open the site on the phone you'll score with. Use **Add to Home Screen** to get an app icon.
-2. On **Setup**, tap **Edit players** to rename people, or add players up to 10 (20 on two courts). Mark anyone who hasn't arrived as **Not here**.
+2. On **Setup**, tap **Edit players** to rename people or add players, up to 10 (20 on two courts). Type each new name and tap **Add** (or press Enter), then **Save players** once at the end. Set each player's **Level** (1 to 5, with 5 the strongest) and mark anyone who hasn't arrived as **Not here**.
 3. If the group is mixed, check **Matchups**: mix everyone, or keep every game close.
 4. Pick a **Game mode** and check the **Session** planner fits your booking, then tap **Start playing**.
 5. On **Play**, start the session clock, score each game and tap **Finish**.

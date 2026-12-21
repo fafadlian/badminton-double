@@ -24,7 +24,7 @@ All behaviour is in one inline `<script>`, in this order:
 6. **Tabs**: `showTab`, `route`, `goTab` (hash routing: `#play`, `#results`, `#setup`, `#about`).
 7. **Render functions**: one per section (`renderCourt` → `courtCard`/`renderCourts2`, `renderWho`, `renderStandings`, `renderStats`, `renderChars` for awards, `renderPairs`, `renderRoster`, `renderCourtsSet`, `renderLive`, `renderMode`, `renderMatch`, `renderSession`, `renderBackup`, `renderAbout`...). `render()` calls them all. Sections are written through `out('#id').innerHTML=`, which skips a write when the HTML is unchanged: see the decision on lost taps below.
 8. **Live sharing**: `FIREBASE_CONFIG`, `loadFirebase`, the converters to and from the database shape (`setupFb`, `courtFb`, `histFb`, `fromRemote`), `syncPush` (local change → database), `onRemote`/`applyRemote` (database → local), `autoFill`, `startSharing`/`stopSharing`, `renderLive`.
-9. **Actions**: one delegated `click` listener switching on `data-act`, plus `change` (level selects, file import) and `keydown` (Enter in the player editor). Court buttons carry `data-court` on two courts; `actOn(b)` finds the game a button acts on.
+9. **Actions**: one delegated `click` listener switching on `data-act`, plus `change` (level selects, file import) and `keydown` (Enter in the player editor: in the Add box it adds the name and keeps the editor open, `addRow`; on an empty Add box or any other name it saves, `saveRoster`). New names wait in `editDraft` with `orig:null` until Save. Court buttons carry `data-court` on two courts; `actOn(b)` finds the game a button acts on.
 
 ### State shape (saved in localStorage and in exported files)
 

@@ -200,12 +200,14 @@ th abbr{text-decoration:none;cursor:help}
 .half button.nm:active{background:var(--court-line);color:var(--court)}
 .rosterwrap{display:flex;flex-direction:column;gap:12px}
 .plist{display:flex;flex-direction:column;border-top:1px solid var(--line)}
-.prow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) 4.5rem 6.5rem;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .prow.away .pname{color:var(--muted)}
+.phead{display:grid;grid-template-columns:minmax(0,1fr) 4.5rem 6.5rem;gap:8px;padding:0 0 6px;font-size:.75rem;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.phead span+span{text-align:center}
 .pname{overflow-wrap:anywhere}
-.lvlsel{min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:inherit;font-size:.95rem}
+.lvlsel{width:100%;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:inherit;font-size:.95rem}
 .lvlsel:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
-.prow .tog{min-width:6.5rem;justify-content:center}
+.prow .tog{width:100%;justify-content:center}
 .redit{display:flex;flex-direction:column;gap:8px}
 .rrow{display:flex;align-items:center;gap:8px}
 .rrow.gone .pin{text-decoration:line-through;opacity:.5}
@@ -1326,7 +1328,8 @@ function renderPairs(){
 function renderRoster(){
   const el=out('#roster');
   if(!editing){
-    el.innerHTML=`<p class="muted">Set each player's level, 1 to 5 with 5 the strongest, and mark who's here. Changes re-plan the games after the one on court.</p>
+    el.innerHTML=`<p class="muted">Level is how strong each player is, from 1 to 5, with 5 the strongest. Tonight shows who's at the court. Changes re-plan the games after the one on court.</p>
+    <div class="phead" aria-hidden="true"><span>Player</span><span>Level</span><span>Tonight</span></div>
     <div class="plist">${state.players.map((p,i)=>`<div class="prow ${p.here?'':'away'}">
       <b class="pname">${p.id}</b>
       <select class="lvlsel" id="lvl-${i}" data-lvl="${i}" aria-label="${p.id}'s level">${LEVELS.map((l,k)=>`<option value="${k+1}" ${(p.level||3)===k+1?'selected':''}>${l}</option>`).join('')}</select>
@@ -1343,10 +1346,10 @@ function renderRoster(){
       <input id="pn-${i}" data-i="${i}" class="pin" value="${r.name.replace(/"/g,'')}" maxlength="12" autocomplete="off" aria-label="Player ${i+1} name" ${r.rm?'disabled':''}>
       ${played[r.orig]?'<span class="rnote">Played tonight</span>':`<button type="button" class="btn ghost small" data-act="rm" data-i="${i}">${r.rm?'Keep':'Remove'}</button>`}
     </div>`).join('')}
-    ${kept<maxPlayers()?`<div class="rrow"><input id="pn-new" class="pin" placeholder="Add a player" maxlength="12" autocomplete="off" aria-label="New player name"></div>`:''}
+    ${kept<maxPlayers()?`<div class="rrow"><input id="pn-new" class="pin" placeholder="Add a player" maxlength="12" autocomplete="off" enterkeyhint="enter" aria-label="New player name"><button type="button" class="btn ghost" id="addrow" data-act="addrow">Add</button></div>`:''}
     ${editErr?`<p class="rerr" role="alert">${editErr}</p>`:''}
     <div class="ractions"><button type="button" class="btn primary" id="saveroster" data-act="saveroster">Save players</button><button type="button" class="btn ghost" data-act="canceledit">Cancel</button></div>
-    <p class="note">Up to ${maxPlayers()} players${twoC()?'':' on one court (two courts take up to 20)'}, 12 characters each. Someone who has played this session can be renamed but not removed; mark them Not here instead.</p>
+    <p class="note">Type a name and tap Add for each new player, then Save players once at the end. Up to ${maxPlayers()} players${twoC()?'':' on one court (two courts take up to 20)'}, 12 characters each. Someone who has played this session can be renamed but not removed; mark them Not here instead.</p>
   </form>`;
 }
 function renamePlayers(map){
@@ -1362,10 +1365,27 @@ function renamePlayers(map){
     if(statPlayer)statPlayer=f(statPlayer);
   }
 }
+// copy what's typed in the editor's name boxes into the draft, before the editor is redrawn
+function syncDraft(){editDraft.forEach((r,i)=>{const inp=$('#pn-'+i);if(inp&&!r.rm)r.name=inp.value;});}
+// Add: put the name in the Add box on the list and keep the editor open for the next one.
+// Returns false when the box is empty, so Enter on an empty box can save instead.
+function addRow(){
+  syncDraft();
+  const name=(($('#pn-new')||{}).value||'').trim();
+  if(!name)return false;
+  const taken=editDraft.filter(r=>!r.rm).map(r=>r.name.trim().toLowerCase());
+  if(!NAME_RE.test(name))editErr=`“${name.replace(/[<>&"]/g,'')}” can only use letters, numbers, spaces, hyphens, dots and apostrophes.`;
+  else if(taken.includes(name.toLowerCase()))editErr=`${name} is already on the list.`;
+  else{editErr='';editDraft.push({orig:null,name,rm:false});}
+  renderRoster();
+  const box=$('#pn-new');if(box){if(editErr)box.value=name;box.focus();}
+  return true;
+}
 function saveRoster(){
-  editDraft.forEach((r,i)=>{const inp=$('#pn-'+i);if(inp&&!r.rm)r.name=inp.value;});
-  const keep=editDraft.filter(r=>!r.rm),add=(($('#pn-new')||{}).value||'').trim();
-  const names=keep.map(r=>r.name.trim()).concat(add?[add]:[]);
+  syncDraft();
+  // a name still in the Add box counts too, as if Add had been tapped
+  const keep=editDraft.filter(r=>!r.rm),typed=(($('#pn-new')||{}).value||'').trim();
+  const names=keep.map(r=>r.name.trim()).concat(typed?[typed]:[]);
   const bad=names.find(n=>!NAME_RE.test(n));
   const lower=names.map(n=>n.toLowerCase());
   if(names.some(n=>!n))editErr='Every player needs a name.';
@@ -1376,17 +1396,20 @@ function saveRoster(){
   else if(twoC()&&names.length<MIN_TWO)editErr=`Two courts need at least ${MIN_TWO} players. Switch to one court in Courts below first.`;
   else editErr='';
   if(editErr){renderRoster();return;}
-  const removed=editDraft.filter(r=>r.rm).map(r=>r.orig);
-  const map={};keep.forEach(r=>{const n=r.name.trim();if(n!==r.orig)map[r.orig]=n;});
-  if(Object.keys(map).length)renamePlayers(map);
+  // remove before renaming, so a kept player renamed to a removed player's old name isn't removed too
+  const removed=editDraft.filter(r=>r.rm&&r.orig!==null).map(r=>r.orig);
   state.players=state.players.filter(p=>!removed.includes(p.id));
-  if(add){
+  const map={};keep.forEach(r=>{if(r.orig===null)return;const n=r.name.trim();if(n!==r.orig)map[r.orig]=n;});
+  if(Object.keys(map).length)renamePlayers(map);
+  const added=keep.filter(r=>r.orig===null).map(r=>r.name.trim()).concat(typed?[typed]:[]);
+  if(added.length){
+    // new players start level with whoever has played least, so they don't have to catch up
     const st=buildStats(state.players,state.history),here=state.players.filter(p=>p.here);
     const minEff=here.length?Math.min(...here.map(p=>st.gp[p.id]+(p.offset||0))):0;
-    state.players.push({id:add,here:true,offset:minEff,level:3});
+    added.forEach(id=>state.players.push({id,here:true,offset:minEff,level:3}));
   }
   editing=false;editDraft=null;
-  const changed=removed.length||add;
+  const changed=removed.length||added.length;
   if(changed&&!state.history.length)state.target=gamesToPairAll(state.players.filter(p=>p.here).length);
   if(changed)replan('Players saved. Games after this one are re-planned.');
   else{save();render();toast('Players saved.');}
@@ -1922,7 +1945,13 @@ document.addEventListener('click',e=>{
   if(act==='importload'){loadPasted();return;}
   if(act==='edit'){editing=true;editErr='';editDraft=state.players.map(p=>({orig:p.id,name:p.id,rm:false}));renderRoster();return;}
   if(act==='canceledit'){editing=false;editDraft=null;editErr='';renderRoster();return;}
-  if(act==='rm'){const i=+b.dataset.i;editDraft.forEach((r,j)=>{const inp=$('#pn-'+j);if(inp&&!r.rm)r.name=inp.value;});editDraft[i].rm=!editDraft[i].rm;renderRoster();return;}
+  if(act==='addrow'){addRow();return;}
+  if(act==='rm'){
+    // a player added in this edit is simply taken off the list; one saved before is struck through until Save
+    const i=+b.dataset.i,typed=(($('#pn-new')||{}).value||'');syncDraft();
+    if(editDraft[i].orig===null)editDraft.splice(i,1);else editDraft[i].rm=!editDraft[i].rm;
+    renderRoster();const box=$('#pn-new');if(box)box.value=typed;return;
+  }
   if(act==='sort'){const key=b.dataset.k,def=(key==='id'||key==='pag')?1:-1;statSort=statSort.k===key?{k:key,d:-statSort.d}:{k:key,d:def};renderStats();return;}
   if(act==='statp'){statPlayer=b.dataset.id;renderStats();return;}
   if(act==='clear'){
@@ -2129,7 +2158,8 @@ document.addEventListener('submit',e=>{e.preventDefault();if(e.target.id==='rost
 // Enter in a player name saves, like a normal form
 document.addEventListener('keydown',e=>{
   const t=e.target;if(e.key!=='Enter'||!t||!t.closest||!t.closest('#rosterform')||t.tagName!=='INPUT')return;
-  e.preventDefault();saveRoster();
+  // Enter in the Add box adds the name and stays open for the next; on an empty Add box, or any other name, it saves
+  e.preventDefault();if(t.id==='pn-new'&&addRow())return;saveRoster();
 });
 setInterval(()=>{if(!state)return;renderClock();if(state.clockStart&&!resetArmed)renderSession();},20000);
 // per-game countdown: update the line every second, redraw the court once when time runs out
