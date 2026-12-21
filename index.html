@@ -782,15 +782,6 @@ function removePoint(side,cur=state.cur){
 // ---------- levels ----------
 // levels 1 (lowest) to 5 (highest); new players start at 3
 const LEVELS=[1,2,3,4,5];
-function levelNote(){
-  const here=state.players.filter(p=>p.here),lv=here.map(p=>p.level||3);
-  if(!here.length)return '';
-  const top=Math.max(...lv),low=Math.min(...lv);
-  if(top===low)return 'Everyone here is at the same level, so matchups only follow the partner rotation.';
-  const at=l=>here.filter(p=>(p.level||3)===l).map(p=>p.id),names=l=>at(l).join(', ');
-  const first=`Games against the top level here, ${top} (${names(top)}), are shared out evenly, so nobody faces them more than their share.`;
-  return at(low).length===here.length-at(top).length?first:`${first} The lowest level here, ${low} (${names(low)}), never faces them more than anyone else.`;
-}
 // ---------- session planner: how long a game takes, and how many fit ----------
 function pace(){
   // seconds per point, learned from the gaps between finished games (minus the changeover)
@@ -1335,7 +1326,6 @@ function renderRoster(){
       <select class="lvlsel" id="lvl-${i}" data-lvl="${i}" aria-label="${p.id}'s level">${LEVELS.map((l,k)=>`<option value="${k+1}" ${(p.level||3)===k+1?'selected':''}>${l}</option>`).join('')}</select>
       <button class="tog ${p.here?'on':''}" data-act="toggle" data-id="${p.id}" aria-pressed="${p.here}"><span class="st">${p.here?'Here':'Not here'}</span></button>
     </div>`).join('')}</div>
-    <p class="note">${levelNote()}</p>
     <div><button class="btn ghost" id="editbtn" data-act="edit">Edit players</button></div>`;
     return;
   }

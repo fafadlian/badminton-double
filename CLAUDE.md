@@ -19,7 +19,7 @@ All behaviour is in one inline `<script>`, in this order:
 1. **Planner**: `mulberry32`, `buildStats`, `planGames(players, history, count, opts)`, `planTwoCourts(players, history, courts, count, opts)`, `twoCourtHorizon(n)`. Deterministic (seeded), so the same players, levels and history always give the same plan.
 2. **State**: `KEY` for localStorage, `DEFAULT_NAMES`, `initial()`, `newSession()`. Then **two courts**: `twoC()`, `plan2()`, `fillCourts()` (put the next planned game on each free court), `replan2()`, `waiting()`.
 3. **Game mode**: `DEFAULT_RULES`, `PRESETS`, `regularWin`, `validScore`, the per-game timer, `rulesLine` and `rulesSentence`.
-4. **Levels**: `LEVELS`, `levelNote()`.
+4. **Levels**: `LEVELS`. (The note under the players list that named the top and lowest levels was removed on 2026-12-21 at the group's request; the About page explains levels.)
 5. **Session planner**: pace (seconds per point, learned from finish times), minutes per game, games that fit.
 6. **Tabs**: `showTab`, `route`, `goTab` (hash routing: `#play`, `#results`, `#setup`, `#about`).
 7. **Render functions**: one per section (`renderCourt` → `courtCard`/`renderCourts2`, `renderWho`, `renderStandings`, `renderStats`, `renderChars` for awards, `renderPairs`, `renderRoster`, `renderCourtsSet`, `renderLive`, `renderMode`, `renderMatch`, `renderSession`, `renderBackup`, `renderAbout`...). `render()` calls them all. Sections are written through `out('#id').innerHTML=`, which skips a write when the HTML is unchanged: see the decision on lost taps below.
